@@ -264,5 +264,176 @@
   </div>
 
   <script>
-    let allBooks = [];
-    let searchedItems = [];
+    var allBooks = [];
+    var searchedItems = [];
+
+    function getBookColor(title) {
+      var hash = 0;
+      for (var i = 0; i < title.length; i++) {
+        hash = title.charCodeAt(i) + ((hash << 5) - hash);
+      }
+      var hue = Math.abs(hash) % 360;
+      return "hsl(" + hue + ", 15%, 86%)";
+    }
+
+    async function init() {
+      var shelf = document.getElementById("shelf");
+      try {
+        var res = await fetch("/api/books");
+        var data = await res.json();
+        if (data.error) {
+          shelf.innerHTML = "<div style='padding:20px;color:red;font-size:13px;'>데이터 오류: " + data.error + "</div>";
+          return;
+        }
+        allBooks = (data.books || []).filter(function(b) {
+          return b.status === "완료" || b.status === "완독";
+        });
+
+        var currentYear = new Date().getFullYear().toString();
+        var bookYears = allBooks.map(function(b) { return b.year; }).filter(function(y) { return y !== "미정"; });
+        var yearSet = new Set([currentYear].concat(bookYears));
+        var years = Array.from(yearSet).sort().reverse();
+
+        var select = document.getElementById("yearSelect");
+        select.innerHTML = years.map(function(y) {
+          return "<option value='" + y + "'>" + y + "</option>";
+        }).join("");
+        select.onchange = function() { renderShelf(select.value); };
+
+        renderShelf(years[0]);
+      } catch (err) {
+        shelf.innerHTML = "<div style='padding:20px;color:red;font-size:13px;'>오류 발생: " + err.message + "</div>";
+      }
+    }
+
+    function renderShelf(year) {
+      var shelf = document.getElementById("shelf");
+      var summary = document.getElementById("summary");
+      var filtered = allBooks.filter(function(b) { return b.year === year; });
+
+      if (filtered.length === 0) {
+        shelf.innerHTML = "<div style='padding:20px;color:#999;font-size:14px;'>완독한 책이 없습니다.</div>";
+        summary.innerHTML = "<span>읽은 권수: <strong>0권</strong></span><span>총 페이지: <strong>0p</strong></span>";
+        return;
+      }
+
+      shelf.innerHTML = filtered.map(function(book) {
+        var bgColor = getBookColor(book.title);
+        var metaText = [book.author, book.publisher].filter(Boolean).join(" · ");
+
+        var coverHtml = book.coverImg
+          ? "<img src='" + book.coverImg + "' alt='" + book.title + "' />"
+          : "<div class='cover-fallback' style='background-color:" + bgColor + ";'>" +
+              "<div class='cover-fallback-title'>" + book.title + "</div>" +
+              "<div class='cover-fallback-meta'>" + (book.author || "") + "<br>" + (book.publisher || "") + "</div>" +
+            "</div>";
+
+        var spineHtml = book.spineImg
+          ? "<img class='spine-img' src='" + book.spineImg + "' alt='" + book.title + "' />"
+          : "<div class='spine-fallback' style='background-color:" + bgColor + ";'>" + book.title.slice(0, 11) + "</div>";
+
+        return "<div class='book-item' onclick=\"window.open('" + book.url + "', '_blank')\">" +
+          "<div class='cover-popup'>" +
+            coverHtml +
+            "<div class='popup-title'>" + book.title + "</div>" +
+            (metaText ? "<div class='popup-meta'>" + metaText + "</div>" : "") +
+          "</div>" +
+          spineHtml +
+        "</div>";
+      }).join("");
+
+      var totalBooks = filtered.length;
+      var totalPages = filtered.reduce(function(sum, b) { return sum + (b.pages || 0); }, 0);
+      summary.innerHTML =
+        "<span>읽은 권수: <strong>" + totalBooks + "권</strong></span>" +
+        "<span>총 페이지: <strong>" + totalPages.toLocaleString() + "p</strong></span>";
+    }
+
+    function openModal() {
+      document.getElementById("modalBg").style.display = "flex";
+      document.getElementById("searchInput").focus();
+    }
+
+    function closeModal() {
+      document.getElementById("modalBg").style.display = "none";
+    }
+
+    async function searchBooks() {
+      var q = document.getElementById("searchInput").value.trim();
+      if (!q) return;
+      var box = document.getElementById("searchResults");
+      box.innerHTML = "<div style='font-size:12px;color:#666;text-align:center;padding:20px;'>검색 중...</div>";
+
+      try {
+        var res = await fetch("/api/books?q=" + encodeURIComponent(q));
+        var data = await res.json();
+        if (data.error) {
+          box.innerHTML = "<div style='color:red;font-size:12px;padding:12px;'>오류: " + data.error + "</div>";
+          return;
+        }
+        searchedItems = data.items || [];
+
+        if (searchedItems.length === 0) {
+          box.innerHTML = "<div style='font-size:12px;color:#888;text-align:center;padding:20px;'>검색 결과가 없습니다.</div>";
+          return;
+        }
+
+        box.innerHTML = searchedItems.map(function(item, idx) {
+          return "<div class='result-item'>" +
+            "<div class='result-info'>" +
+              (item.cover ? "<img src='" + item.cover + "' />" : "") +
+              "<div class='result-text'>" +
+                "<div class='result-title'>" + item.title + "</div>" +
+                "<div class='result-sub'>" + item.author + (item.translator ? " / 옮김: " + item.translator : "") + " · " + item.publisher + "</div>" +
+              "</div>" +
+            "</div>" +
+            "<div class='select-actions'>" +
+              "<input type='number' class='page-input' id='page_" + idx + "' placeholder='페이지' />" +
+              "<button class='primary' onclick=\"addBook(" + idx + ", '완료')\">완독</button>" +
+              "<button onclick=\"addBook(" + idx + ", '읽는 중')\">읽는 중</button>" +
+            "</div>" +
+          "</div>";
+        }).join("");
+      } catch (err) {
+        box.innerHTML = "<div style='color:red;font-size:12px;'>검색 오류: " + err.message + "</div>";
+      }
+    }
+
+    async function addBook(idx, status) {
+      var book = searchedItems[idx];
+      var pageInput = document.getElementById("page_" + idx);
+      var pages = pageInput ? Number(pageInput.value) || 0 : 0;
+
+      var box = document.getElementById("searchResults");
+      box.innerHTML = "<div style='font-size:13px;font-weight:600;text-align:center;padding:30px;'>노션 DB에 책을 등록하는 중...</div>";
+
+      try {
+        var res = await fetch("/api/books", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: book.title,
+            author: book.author,
+            translator: book.translator,
+            publisher: book.publisher,
+            cover: book.cover,
+            pages: pages,
+            status: status
+          })
+        });
+        var result = await res.json();
+        if (result.success) {
+          closeModal();
+          init();
+        } else {
+          box.innerHTML = "<div style='color:red;font-size:12px;padding:16px;line-height:1.5;word-break:break-all;'><strong>등록 실패:</strong><br>" + (result.error || "알 수 없는 오류") + "</div>";
+        }
+      } catch (err) {
+        box.innerHTML = "<div style='color:red;font-size:12px;padding:16px;line-height:1.5;'><strong>통신 오류:</strong><br>" + err.message + "</div>";
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
