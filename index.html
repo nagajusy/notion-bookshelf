@@ -86,6 +86,9 @@
       cursor: pointer;
       transition: transform 0.2s ease;
       flex-shrink: 0;
+      text-decoration: none;
+      color: inherit;
+      display: block;
     }
     .book-item:hover,
     .book-item.active {
@@ -140,7 +143,6 @@
       text-align: center;
       width: 120px;
     }
-    /* PC 호버 또는 모바일 첫 번째 터치(.active) 시 표지 팝업 표시 */
     @media (hover: hover) {
       .book-item:hover .cover-popup { display: block; pointer-events: none; }
     }
@@ -197,19 +199,6 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-    }
-    .popup-open-hint {
-      display: none;
-      margin-top: 5px;
-      padding: 3px 0;
-      background: #1a1a1a;
-      color: #fff;
-      font-size: 9.5px;
-      font-weight: 600;
-      border-radius: 2px;
-    }
-    .book-item.active .popup-open-hint {
-      display: block;
     }
     .footer {
       margin-top: 12px;
@@ -471,7 +460,6 @@
       return width;
     }
 
-    // 모바일/PC 모두에서 세로 끝 글자('사다코의 허파' 등)가 잘리지 않도록 여유 있게 폰트 크기 계산
     function getSpineFontSize(title) {
       var cleanLen = title.replace(/\s+/g, "").length;
       if (cleanLen <= 7) return "9.5px";
@@ -480,36 +468,34 @@
       return "6.5px";
     }
 
-    // 모바일 무한 로딩 방지: 노션 앱/모바일 브라우저에서 안전하게 페이지 열기
-    function navigateToNotion(url) {
-      if (!url) return;
+    // 모바일에서는 notion:// 딥링크로 노션 앱 본체에 직접 연결(로그인 요구 차단), PC에서는 https 새 탭 열기
+    function getTargetHref(url) {
+      if (!url) return "#";
       var cleanUrl = url.replace("https://app.notion.com/", "https://www.notion.so/");
-      try {
-        if (window.top && window.top !== window) {
-          window.top.location.href = cleanUrl;
-          return;
-        }
-      } catch (e) {}
-      window.open(cleanUrl, "_blank", "noopener,noreferrer");
+      var isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
+      if (isTouchDevice) {
+        return cleanUrl.replace(/^https?:\/\//, "notion://");
+      }
+      return cleanUrl;
     }
 
-    // PC는 바로 열기 / 모바일 터치 기기는 1탭=표지 미리보기, 2탭(또는 팝업 탭)=노션 페이지 열기
-    function handleBookClick(event, el, url) {
-      event.stopPropagation();
+    function handleBookClick(event, el) {
       var isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
       if (!isTouchDevice) {
-        navigateToNotion(url);
+        // PC에서는 <a> 태그 기본 동작(새 탭 열기) 그대로 실행
         return;
       }
 
-      if (el.classList.contains("active")) {
-        navigateToNotion(url);
-      } else {
+      // 모바일: 첫 번째 탭은 기본 이동을 막고 책 표지 팝업만 활성화
+      if (!el.classList.contains("active")) {
+        event.preventDefault();
+        event.stopPropagation();
         document.querySelectorAll(".book-item.active").forEach(function(item) {
           item.classList.remove("active");
         });
         el.classList.add("active");
       }
+      // 이미 active 상태(표지 팝업이 열린 상태)에서 한 번 더 탭하면 preventDefault 없이 <a href="notion://...">가 즉시 실행됨
     }
 
     function clearActiveBook(event) {
@@ -584,12 +570,16 @@
         return;
       }
 
+      var isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
+      var linkTarget = isTouchDevice ? "_top" : "_blank";
+
       shelf.innerHTML = filtered.map(function(book) {
         var bgColor = getBookColor(book);
         var textColor = getContrastTextColor(bgColor);
         var spineWidth = getSpineWidth(book.pages);
         var fontSize = getSpineFontSize(book.title);
         var metaText = [book.author, book.publisher].filter(Boolean).join(" · ");
+        var hrefUrl = getTargetHref(book.url);
 
         var fallbackCover = "<div class='cover-fallback' style='background-color:" + bgColor + ";color:" + textColor + ";'>" +
           "<div class='cover-fallback-title'>" + book.title + "</div>" +
@@ -615,15 +605,14 @@
             "</div>"
           : fallbackSpine;
 
-        return "<div class='book-item' onclick=\"handleBookClick(event, this, '" + book.url + "')\">" +
+        return "<a class='book-item' href='" + hrefUrl + "' target='" + linkTarget + "' rel='noopener noreferrer' onclick='handleBookClick(event, this)'>" +
           "<div class='cover-popup'>" +
             coverHtml +
             "<div class='popup-title'>" + book.title + "</div>" +
             (metaText ? "<div class='popup-meta'>" + metaText + "</div>" : "") +
-            "<div class='popup-open-hint'>한 번 더 누르면 열기</div>" +
           "</div>" +
           spineHtml +
-        "</div>";
+        "</a>";
       }).join("");
 
       var totalBooks = filtered.length;
