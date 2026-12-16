@@ -377,17 +377,17 @@
     function getSpineWidth(pages) {
       var p = Number(pages);
       if (!p || p <= 0) p = 250;
-      var width = Math.round(18 + (p * 0.06));
-      if (width < 24) width = 24;
-      if (width > 68) width = 68;
+      var width = Math.round(14 + (p * 0.05));
+      if (width < 18) width = 18;
+      if (width > 64) width = 64;
       return width;
     }
 
     function getSpineFontSize(title) {
       var len = title.length;
-      if (len <= 10) return "11px";
-      if (len <= 14) return "9.5px";
-      return "8.5px";
+      if (len <= 10) return "9.5px";
+      if (len <= 14) return "8.5px";
+      return "7.5px";
     }
 
     // 모바일/앱 환경에서 로그인 요구 없이 노션 앱 또는 부모 프레임으로 페이지 열기
