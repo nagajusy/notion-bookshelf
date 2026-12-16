@@ -3,8 +3,9 @@ const { Client } = require('@notionhq/client');
 // 예스24 검색 및 상품 상세 페이지에서 실제 책등 이미지 URL 추출
 async function fetchYes24Spine(title, author) {
   const headers = {
-    'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-    'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
+    'Accept-Language': 'ko-KR,ko;q=0.9',
     'Referer': 'https://www.yes24.com/'
   };
 
@@ -12,56 +13,38 @@ async function fetchYes24Spine(title, author) {
     const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
     const query = encodeURIComponent(`${cleanTitle} ${author}`.trim());
 
-    // 1. 예스24 검색 결과에서 도서 상품 번호(Goods ID) 추출
+    // 예스24 검색 페이지 호출
     const searchUrl = `https://www.yes24.com/Product/Search?domain=BOOK&query=${query}`;
     const searchRes = await fetch(searchUrl, { headers });
     const searchHtml = await searchRes.text();
 
-    const listStart = searchHtml.indexOf('id="yesSchList"');
-    const targetHtml = listStart !== -1 ? searchHtml.slice(listStart, listStart + 50000) : searchHtml;
+    // 실제 도서 검색 결과 상품 번호 추출 (data-goods-no 속성 우선 탐색)
+    const goodsNoMatches = [...searchHtml.matchAll(/data-goods-no="(\d+)"/g)];
+    const hrefMatches = [...searchHtml.matchAll(/\/Product\/Goods\/(\d+)/g)];
+    const rawIds = goodsNoMatches.length > 0
+      ? goodsNoMatches.map((m) => m[1])
+      : hrefMatches.map((m) => m[1]);
 
-    const goodsMatches = [...targetHtml.matchAll(/\/Product\/Goods\/(\d+)/g)];
-    if (goodsMatches.length === 0) return '';
-
-    // 중복 제거한 상위 3개 후보 상품 ID 확인
-    const candidateIds = [...new Set(goodsMatches.map((m) => m[1]))].slice(0, 3);
+    const candidateIds = [...new Set(rawIds)].slice(0, 4);
+    if (candidateIds.length === 0) return '';
 
     for (const goodsId of candidateIds) {
-      // 2. 상품 상세 페이지 HTML에서 책등(Side/Back) 이미지 경로 직접 탐색
-      const detailUrl = `https://www.yes24.com/Product/Goods/${goodsId}`;
-      const detailRes = await fetch(detailUrl, { headers });
-      const detailHtml = await detailRes.text();
-
-      // 상세페이지 내 상품 제목 확인 (엉뚱한 책 매칭 방지)
-      const ogTitleMatch = detailHtml.match(/property="og:title"\s+content="([^"]+)"/);
-      const pageTitle = (ogTitleMatch ? ogTitleMatch[1] : '').replace(/\s+/g, '');
-      const compactTarget = cleanTitle.replace(/\s+/g, '');
-      if (pageTitle && !pageTitle.includes(compactTarget.slice(0, 3)) && !compactTarget.includes(pageTitle.slice(0, 3))) {
-        continue;
-      }
-
-      // 상세페이지 HTML 안에 포함된 예스24 이미지 서버의 책등 URL 패턴 검색
-      const spinePatterns = [
-        new RegExp(`https?:\\/\\/image\\.yes24\\.com\\/[^"'\\s>]+${goodsId}[^"'\\s>]*(?:_B|_S|\\/B\\/|\\/S\\/)[^"'\\s>]*`, 'i'),
-        new RegExp(`https?:\\/\\/image\\.yes24\\.com\\/goods\\/${goodsId}\\/(?:B|S)\\/(?:L|XL|M)`, 'i')
-      ];
-
-      for (const regex of spinePatterns) {
-        const found = detailHtml.match(regex);
-        if (found && found[0]) {
-          return found[0].replace('http://', 'https://');
-        }
-      }
-
-      // HTML 정규식으로 못 찾았을 경우 표준 경로 직접 존재 여부(HEAD) 확인
-      const directUrls = [
+      // 예스24 3D 미리보기 및 책등 이미지 표준 URL 후보군
+      const spineCandidates = [
         `https://image.yes24.com/goods/${goodsId}/B/L`,
+        `https://image.yes24.com/goods/${goodsId}/B/XL`,
         `https://image.yes24.com/goods/${goodsId}/S/L`
       ];
-      for (const testUrl of directUrls) {
-        const check = await fetch(testUrl, { method: 'HEAD', headers });
-        if (check.ok && check.headers.get('content-type')?.startsWith('image/')) {
-          return testUrl;
+
+      for (const testUrl of spineCandidates) {
+        const check = await fetch(testUrl, { method: 'GET', headers });
+        const contentType = check.headers.get('content-type') || '';
+        // 예스24는 없는 이미지 요청 시 200 OK와 함께 아주 작은 1x1 빈 gif/png(1KB 미만)를 줄 때가 있으므로 용량도 체크
+        if (check.ok && contentType.startsWith('image/')) {
+          const buf = await check.arrayBuffer();
+          if (buf.byteLength > 1500) {
+            return testUrl;
+          }
         }
       }
     }
