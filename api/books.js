@@ -30,7 +30,6 @@ function isSpineAspectRatio(buffer) {
   return height >= width * 2.0;
 }
 
-// 한국 시간(KST) 기준 오늘 날짜(YYYY-MM-DD) 반환
 function getTodayKST() {
   const now = new Date();
   const kst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
@@ -207,13 +206,17 @@ module.exports = async (req, res) => {
     }
 
     if (req.method === 'POST') {
-      const { title, author, publisher, pages, cover, url, isbn, status, isManual } = req.body;
+      const { title, author, publisher, pages, cover, url, isbn, status, isManual, spineColor } = req.body;
       const today = getTodayKST();
 
-      // 수동 추가일 때도 제목·저자로 책등/표지 탐색은 시도하되, 사용자가 입력한 페이지 수를 우선 적용
-      const { spineUrl, autoPages, highResCover } = await fetchBookDetails(title, author, url, cover, isbn);
-      const finalPages = Number(pages) > 0 ? Number(pages) : autoPages;
-      const finalCover = highResCover || cover || '';
+      // 수동 추가이면서 사용자가 직접 색상을 지정한 경우, 강제 예스24 책등 덮어쓰기를 방지해 지정 색상이 보이도록 처리
+      const shouldFetchOnline = !isManual;
+      const fetched = shouldFetchOnline
+        ? await fetchBookDetails(title, author, url, cover, isbn)
+        : { spineUrl: '', autoPages: 0, highResCover: '' };
+
+      const finalPages = Number(pages) > 0 ? Number(pages) : fetched.autoPages;
+      const finalCover = fetched.highResCover || cover || '';
 
       const properties = {
         '책 제목': { title: [{ text: { content: title } }] },
@@ -230,15 +233,19 @@ module.exports = async (req, res) => {
         properties['완독일'] = { date: { start: today } };
       }
 
+      if (spineColor) {
+        properties['책등 색상'] = { rich_text: [{ text: { content: spineColor } }] };
+      }
+
       if (finalCover) {
         properties['책 표지'] = {
           files: [{ name: 'cover.jpg', type: 'external', external: { url: finalCover } }]
         };
       }
 
-      if (spineUrl) {
+      if (fetched.spineUrl) {
         properties['책등 이미지'] = {
-          files: [{ name: 'spine.jpg', type: 'external', external: { url: spineUrl } }]
+          files: [{ name: 'spine.jpg', type: 'external', external: { url: fetched.spineUrl } }]
         };
       }
 
@@ -259,7 +266,7 @@ module.exports = async (req, res) => {
       return res.status(200).json({
         success: true,
         id: created.id,
-        spineFound: !!spineUrl,
+        spineFound: !!fetched.spineUrl,
         pages: finalPages
       });
     }
@@ -278,6 +285,7 @@ module.exports = async (req, res) => {
       const year = finishDate ? finishDate.substring(0, 4) : '미정';
       const pages = props['총 페이지']?.number || 0;
       const status = props['현황']?.status?.name || props['현황']?.select?.name || '';
+      const spineColor = props['책등 색상']?.rich_text?.[0]?.plain_text || props['책등 색상']?.select?.name || '';
 
       const spineFiles = props['책등 이미지']?.files || [];
       let spineImg = spineFiles[0]?.file?.url || spineFiles[0]?.external?.url || '';
@@ -288,7 +296,7 @@ module.exports = async (req, res) => {
       const coverFiles = props['책 표지']?.files || [];
       const coverImg = coverFiles[0]?.file?.url || coverFiles[0]?.external?.url || '';
 
-      return { id: page.id, url: page.url, title, author, publisher, year, pages, status, spineImg, coverImg };
+      return { id: page.id, url: page.url, title, author, publisher, year, pages, status, spineImg, coverImg, spineColor };
     });
 
     return res.status(200).json({ books });
