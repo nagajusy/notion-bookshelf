@@ -18,12 +18,19 @@
       align-items: center;
       margin-bottom: 12px;
     }
+    /* 1. 좌우 여백이 대칭을 이루는 각진 연도 드롭다운 */
     select {
+      appearance: none;
+      -webkit-appearance: none;
       font-size: 22px;
       font-weight: 700;
       border: none;
-      background: #f1f1ef;
-      padding: 6px 14px;
+      background-color: #f1f1ef;
+      background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2337352f' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
+      background-repeat: no-repeat;
+      background-position: right 14px center;
+      background-size: 16px;
+      padding: 6px 40px 6px 16px;
       border-radius: 0px;
       cursor: pointer;
       color: #37352f;
@@ -39,7 +46,7 @@
       align-items: flex-end;
       gap: 4px;
       min-height: 210px;
-      padding: 12px 16px 0;
+      padding: 12px 110px 0 16px; /* 우측 끝 책 표지 공간 확보 */
       border-bottom: 12px solid #d4c4b5;
       box-shadow: 0 6px 12px -6px rgba(0,0,0,0.15);
       overflow: visible;
@@ -76,17 +83,18 @@
       align-items: center;
       border-radius: 2px 2px 0 0;
     }
-    /* 커서 올렸을 때 책등 위에 잘림 없이 뜨는 작은 책 표지 */
+    /* 4. 책등 오른쪽에 뜨는 작은 책 표지 팝업 */
     .cover-popup {
       display: none;
       position: absolute;
       top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
+      left: 100%;
+      margin-left: 8px;
+      transform: translateY(-50%);
       background: #ffffff;
       padding: 6px;
       border-radius: 4px;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.28);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.25);
       z-index: 99;
       text-align: center;
       width: 102px;
@@ -144,8 +152,10 @@
         const data = await res.json();
         allBooks = (data.books || []).filter(b => b.status === '완료' || b.status === '완독');
 
-        const years = [...new Set(allBooks.map(b => b.year))].sort().reverse();
-        if (years.length === 0) years.push(new Date().getFullYear().toString());
+        // 2. 현재 연도를 항상 포함하고 최신 연도가 맨 앞에 오도록 정렬
+        const currentYear = new Date().getFullYear().toString();
+        const bookYears = allBooks.map(b => b.year).filter(y => y !== '미정');
+        const years = [...new Set([currentYear, ...bookYears])].sort().reverse();
 
         const select = document.getElementById('yearSelect');
         select.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
@@ -164,7 +174,7 @@
 
       if (filtered.length === 0) {
         shelf.innerHTML = '<div style="padding:20px;color:#999;font-size:14px;">완독한 책이 없습니다.</div>';
-        summary.innerHTML = '';
+        summary.innerHTML = `<span>읽은 권수: <strong>0권</strong></span><span>총 페이지: <strong>0p</strong></span>`;
         return;
       }
 
