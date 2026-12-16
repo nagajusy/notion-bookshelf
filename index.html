@@ -138,8 +138,8 @@
     async function init() {
       const res = await fetch('/api/books');
       const data = await res.json();
-      // '완독' 상태인 책만 표시
-      allBooks = (data.books || []).filter(b => b.status === '완독');
+      // '완료' 상태인 책만 표시
+      allBooks = (data.books || []).filter(b => b.status === '완');
 
       const years = [...new Set(allBooks.map(b => b.year))].sort().reverse();
       if (years.length === 0) years.push(new Date().getFullYear().toString());
