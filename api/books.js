@@ -30,7 +30,7 @@ function isSpineAspectRatio(buffer) {
   return height >= width * 2.0;
 }
 
-// 예스24 상세페이지·다음 검색·알라딘(UTF-8/ASCII 패턴)에서 정확한 총 페이지 수 및 책등 추출
+// 공식 서지 규격("268쪽 | 348g")만 정확히 추출하여 본문 인용 숫자(50쪽, 66쪽 등) 오인식 차단
 async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -47,7 +47,7 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
   const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
 
   try {
-    // 1. 카카오 다음 책 상세페이지에서 예스24 상품번호(goodsId) 및 페이지 수 추출
+    // 1. 카카오 다음 책 상세페이지에서 예스24 상품번호(goodsId) 추출 (느슨한 페이지 정규식은 제외)
     if (daumUrl) {
       const daumRes = await fetch(daumUrl, { headers });
       const daumHtml = await daumRes.text();
@@ -58,15 +58,14 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
         goodsId = yesMatch[1];
       }
 
-      // 다음 책 상세 정보 영역("페이지" 또는 "쪽" 표기)
-      const daumPageMatch = daumHtml.match(/페이지<\/dt>\s*<dd[^>]*>\s*(\d{2,4})/i) ||
-                            daumHtml.match(/(\d{2,4})\s*쪽/);
-      if (daumPageMatch && daumPageMatch[1]) {
-        autoPages = Number(daumPageMatch[1]);
+      // 다음 책 상세 정보 영역의 공식 페이지 항목만 추출
+      const daumSpecMatch = daumHtml.match(/페이지<\/dt>\s*<dd[^>]*>\s*(\d{2,4})/i);
+      if (daumSpecMatch && daumSpecMatch[1]) {
+        autoPages = Number(daumSpecMatch[1]);
       }
     }
 
-    // 2. 다음 웹검색에서 예스24 상품번호 및 페이지 수 스니펫("268쪽") 추출
+    // 2. 다음 웹검색에서 예스24 상품번호 및 공식 규격 스니펫("268쪽 |") 추출
     if (!goodsId || !autoPages) {
       const searchKeyword = isbn13
         ? `site:yes24.com/Product/Goods ${isbn13}`
@@ -82,21 +81,21 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
       }
 
       if (!autoPages) {
-        // 태그를 제거한 순수 텍스트에서 "268쪽" 패턴 탐색
         const plainText = searchHtml.replace(/<[^>]+>/g, ' ');
-        const snippetPageMatch = plainText.match(/(\d{2,4})\s*쪽/);
-        if (snippetPageMatch && snippetPageMatch[1]) {
-          autoPages = Number(snippetPageMatch[1]);
+        // 반드시 뒤에 파이프(|)나 무게(g)가 이어지는 공식 도서 규격만 매칭
+        const strictSnippetMatch = plainText.match(/(\d{2,4})\s*쪽\s*\|\s*\d+g/) ||
+                                   plainText.match(/(\d{2,4})\s*쪽\s*\|/);
+        if (strictSnippetMatch && strictSnippetMatch[1]) {
+          autoPages = Number(strictSnippetMatch[1]);
         }
       }
     }
 
-    // 3. 예스24 상품 상세페이지에서 도서 품목정보 테이블의 페이지 수 추출
+    // 3. 예스24 상품 상세페이지 품목정보 테이블에서 정확한 총 페이지 수 추출
     if (goodsId && !autoPages) {
       try {
         const yesDetailRes = await fetch(`https://www.yes24.com/Product/Goods/${goodsId}`, { headers });
         const yesHtml = await yesDetailRes.text();
-        // 예스24 품목정보 테이블: <th ...>쪽수, 무게, 크기</th><td ...>268쪽 | 348g | ...
         const yesPageMatch = yesHtml.match(/<td[^>]*class="txt lastCol"[^>]*>\s*(\d{2,4})\s*쪽/i) ||
                              yesHtml.match(/(\d{2,4})\s*쪽\s*\|\s*\d+g/);
         if (yesPageMatch && yesPageMatch[1]) {
@@ -105,16 +104,19 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
       } catch (e) {}
     }
 
-    // 4. 그래도 못 찾았으면 다음 책 검색 탭(w=book) 결과에서 페이지 수 추출
-    if (!autoPages) {
+    // 4. 알라딘 모바일 상품 상세페이지(ISBN 조회)에서 공식 규격("268쪽 | 348g") 추출
+    if (!autoPages && isbn13) {
       try {
-        const bookQ = encodeURIComponent(isbn13 || `${cleanTitle} ${author}`.trim());
-        const daumBookRes = await fetch(`https://search.daum.net/search?w=book&q=${bookQ}`, { headers });
-        const daumBookHtml = await daumBookRes.text();
-        const plainBookText = daumBookHtml.replace(/<[^>]+>/g, ' ');
-        const bookPageMatch = plainBookText.match(/(\d{2,4})\s*쪽/);
-        if (bookPageMatch && bookPageMatch[1]) {
-          autoPages = Number(bookPageMatch[1]);
+        const aladinRes = await fetch(`https://www.aladin.co.kr/m/mproduct.aspx?isbn=${isbn13}`, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
+          }
+        });
+        const aladinHtml = await aladinRes.text();
+        // EUC-KR 깨짐 여부와 무관하게 "숫자 + 1~2글자 + | + 숫자g" 규격 패턴 추출
+        const aladinSpecMatch = aladinHtml.match(/(\d{2,4})[^\d|<]{1,3}\|\s*\d+g/);
+        if (aladinSpecMatch && aladinSpecMatch[1]) {
+          autoPages = Number(aladinSpecMatch[1]);
         }
       } catch (e) {}
     }
