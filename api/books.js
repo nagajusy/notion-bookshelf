@@ -144,4 +144,73 @@ module.exports = async (req, res) => {
       const { title, author, publisher, pages, cover, url, status } = req.body;
       const today = new Date().toISOString().split('T')[0];
 
-      const autoSpineUrl
+      const autoSpineUrl = await fetchYes24SpineViaDaum(title, author, url);
+
+      const properties = {
+        '책 제목': { title: [{ text: { content: title } }] },
+        '저자': { rich_text: [{ text: { content: author || '' } }] },
+        '총 페이지': { number: Number(pages) || 0 },
+        '현황': { status: { name: status || '완료' } }
+      };
+
+      if (publisher) {
+        properties['출판사'] = { select: { name: publisher } };
+      }
+
+      if (status === '완료' || status === '완독') {
+        properties['완독일'] = { date: { start: today } };
+      }
+
+      if (cover) {
+        properties['책 표지'] = {
+          files: [{ name: 'cover.jpg', type: 'external', external: { url: cover } }]
+        };
+      }
+
+      if (autoSpineUrl) {
+        properties['책등 이미지'] = {
+          files: [{ name: 'spine.jpg', type: 'external', external: { url: autoSpineUrl } }]
+        };
+      }
+
+      const created = await notion.pages.create({
+        parent: { database_id: databaseId },
+        properties
+      });
+
+      return res.status(200).json({ success: true, id: created.id, spineFound: !!autoSpineUrl });
+    }
+
+    // 3. 기본 책장 목록 불러오기 (GET)
+    const response = await notion.databases.query({
+      database_id: databaseId,
+      sorts: [{ property: '완독일', direction: 'ascending' }]
+    });
+
+    const books = response.results.map((page) => {
+      const props = page.properties;
+      const title = props['책 제목']?.title?.[0]?.plain_text || '제목 없음';
+      const author = props['저자']?.rich_text?.[0]?.plain_text || '';
+      const publisher = props['출판사']?.select?.name || props['출판사']?.rich_text?.[0]?.plain_text || '';
+      const finishDate = props['완독일']?.date?.start || '';
+      const year = finishDate ? finishDate.substring(0, 4) : '미정';
+      const pages = props['총 페이지']?.number || 0;
+      const status = props['현황']?.status?.name || props['현황']?.select?.name || '';
+
+      const spineFiles = props['책등 이미지']?.files || [];
+      let spineImg = spineFiles[0]?.file?.url || spineFiles[0]?.external?.url || '';
+      if (spineImg.includes('image.yes24.com')) {
+        spineImg = `/api/books?img=${encodeURIComponent(spineImg)}`;
+      }
+
+      const coverFiles = props['책 표지']?.files || [];
+      const coverImg = coverFiles[0]?.file?.url || coverFiles[0]?.external?.url || '';
+
+      return { id: page.id, url: page.url, title, author, publisher, year, pages, status, spineImg, coverImg };
+    });
+
+    return res.status(200).json({ books });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+};
