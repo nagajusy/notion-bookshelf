@@ -29,11 +29,11 @@ function isSpineAspectRatio(buffer) {
   }
 
   if (width === 0 || height === 0) return false;
-  // 실제 책등은 세로가 가로보다 최소 2.5배 이상 길어야 함 (앞/뒷표지 혼입 차단)
-  return height >= width * 2.5;
+  // 실제 책등은 세로가 가로보다 최소 2배 이상 길어야 함 (앞/뒷표지 혼입 차단)
+  return height >= width * 2.0;
 }
 
-// 다음(Daum)에서 예스24 상품 번호를 추출한 뒤 실제 책등 전용 URL(/S/L, /S/XL) 검증
+// 다음(Daum)에서 예스24 상품 번호를 추출한 뒤 실제 책등 전용 URL(/SIDE/XL) 검증
 async function fetchYes24SpineViaDaum(title, author, daumUrl) {
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -68,11 +68,10 @@ async function fetchYes24SpineViaDaum(title, author, daumUrl) {
 
     if (!goodsId) return '';
 
-    // 3. 예스24 실제 책등(Side) 이미지 경로 후보군 (/B/L은 뒷표지이므로 제외하고 /S/L, /S/XL 확인)
+    // 3. 예스24 소스에서 확인된 실제 책등 경로(/SIDE/XL, /SIDE/L) 검증
     const spineCandidates = [
-      `https://image.yes24.com/goods/${goodsId}/S/L`,
-      `https://image.yes24.com/goods/${goodsId}/S/XL`,
-      `https://image.yes24.com/goods/${goodsId}/S/M`
+      `https://image.yes24.com/goods/${goodsId}/SIDE/XL`,
+      `https://image.yes24.com/goods/${goodsId}/SIDE/L`
     ];
 
     for (const spineUrl of spineCandidates) {
@@ -84,7 +83,7 @@ async function fetchYes24SpineViaDaum(title, author, daumUrl) {
       const contentType = imgCheck.headers.get('content-type') || '';
       if (imgCheck.ok && contentType.startsWith('image/')) {
         const buffer = Buffer.from(await imgCheck.arrayBuffer());
-        // 용량이 1KB 이상이고 세로/가로 비율이 실제 책등(2.5배 이상)일 때만 채택
+        // 빈 더미 이미지(1KB 미만) 제외 및 세로/가로 비율 검증
         if (buffer.length > 1000 && isSpineAspectRatio(buffer)) {
           return spineUrl;
         }
@@ -205,33 +204,4 @@ module.exports = async (req, res) => {
   try {
     const response = await notion.databases.query({
       database_id: databaseId,
-      sorts: [{ property: '완독일', direction: 'ascending' }]
-    });
-
-    const books = response.results.map((page) => {
-      const props = page.properties;
-      const title = props['책 제목']?.title?.[0]?.plain_text || '제목 없음';
-      const author = props['저자']?.rich_text?.[0]?.plain_text || '';
-      const publisher = props['출판사']?.select?.name || props['출판사']?.rich_text?.[0]?.plain_text || '';
-      const finishDate = props['완독일']?.date?.start || '';
-      const year = finishDate ? finishDate.substring(0, 4) : '미정';
-      const pages = props['총 페이지']?.number || 0;
-      const status = props['현황']?.status?.name || props['현황']?.select?.name || '';
-
-      const spineFiles = props['책등 이미지']?.files || [];
-      let spineImg = spineFiles[0]?.file?.url || spineFiles[0]?.external?.url || '';
-      if (spineImg.includes('image.yes24.com')) {
-        spineImg = `/api/books?img=${encodeURIComponent(spineImg)}`;
-      }
-
-      const coverFiles = props['책 표지']?.files || [];
-      const coverImg = coverFiles[0]?.file?.url || coverFiles[0]?.external?.url || '';
-
-      return { id: page.id, url: page.url, title, author, publisher, year, pages, status, spineImg, coverImg };
-    });
-
-    return res.status(200).json({ books });
-  } catch (error) {
-    return res.status(500).json({ error: error.message });
-  }
-};
+      sorts: [{ property: '완독일', direction
