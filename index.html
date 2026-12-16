@@ -12,6 +12,7 @@
       color: #37352f;
       padding: 16px;
       user-select: none;
+      -webkit-tap-highlight-color: transparent;
     }
     .header {
       display: flex;
@@ -86,7 +87,11 @@
       transition: transform 0.2s ease;
       flex-shrink: 0;
     }
-    .book-item:hover { transform: translateY(-6px); z-index: 20; }
+    .book-item:hover,
+    .book-item.active {
+      transform: translateY(-6px);
+      z-index: 20;
+    }
     .spine-img {
       height: 195px;
       width: auto;
@@ -98,7 +103,7 @@
     }
     .spine-fallback {
       height: 195px;
-      padding: 12px 2px;
+      padding: 10px 1px 8px;
       display: flex;
       align-items: flex-start;
       justify-content: center;
@@ -112,13 +117,13 @@
       writing-mode: vertical-rl;
       text-orientation: upright;
       font-weight: 600;
-      letter-spacing: 0.5px;
-      line-height: 1.1;
+      letter-spacing: 0px;
+      line-height: 1.05;
       transform: scaleX(0.84);
       transform-origin: center top;
-      max-height: 170px;
+      max-height: 177px;
       overflow: hidden;
-      word-break: break-all;
+      word-break: keep-all;
     }
     .cover-popup {
       display: none;
@@ -134,10 +139,14 @@
       z-index: 99;
       text-align: center;
       width: 120px;
-      pointer-events: none;
     }
+    /* PC 호버 또는 모바일 첫 번째 터치(.active) 시 표지 팝업 표시 */
     @media (hover: hover) {
-      .book-item:hover .cover-popup { display: block; }
+      .book-item:hover .cover-popup { display: block; pointer-events: none; }
+    }
+    .book-item.active .cover-popup {
+      display: block;
+      pointer-events: auto;
     }
     .cover-popup img {
       width: 96px;
@@ -188,6 +197,19 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .popup-open-hint {
+      display: none;
+      margin-top: 5px;
+      padding: 3px 0;
+      background: #1a1a1a;
+      color: #fff;
+      font-size: 9.5px;
+      font-weight: 600;
+      border-radius: 2px;
+    }
+    .book-item.active .popup-open-hint {
+      display: block;
     }
     .footer {
       margin-top: 12px;
@@ -259,7 +281,6 @@
     }
     .select-actions button.primary { background: #1a1a1a; color: #fff; }
 
-    /* 수동 추가 폼 및 색상 선택기 */
     .manual-form {
       display: flex;
       flex-direction: column;
@@ -339,7 +360,7 @@
     .manual-actions button.primary { background: #1a1a1a; color: #fff; }
   </style>
 </head>
-<body>
+<body onclick="clearActiveBook(event)">
   <div class="header">
     <select id="yearSelect"></select>
     <div class="header-actions">
@@ -393,7 +414,7 @@
           <input type="number" id="manualPages" placeholder="예: 268" />
         </div>
         <div class="manual-field">
-          <label>책등 색상 </label>
+          <label>책등 색상 (선택 안 하면 자동 파스텔 지정)</label>
           <div class="color-picker-row" id="swatchRow">
             <div class="swatch active" data-color="" onclick="selectSwatch(this, '')">자동</div>
             <div class="swatch" data-color="#e5e5e3" style="background:#e5e5e3;" onclick="selectSwatch(this, '#e5e5e3')"></div>
@@ -432,7 +453,6 @@
       return "hsl(" + hue + ", 15%, 86%)";
     }
 
-    // 배경 색상이 어두우면 흰색 글자, 밝으면 검은색 글자 반환
     function getContrastTextColor(bgColor) {
       if (!bgColor || !bgColor.startsWith("#") || bgColor.length < 7) return "#1f1f1f";
       var r = parseInt(bgColor.slice(1, 3), 16);
@@ -451,25 +471,52 @@
       return width;
     }
 
+    // 모바일/PC 모두에서 세로 끝 글자('사다코의 허파' 등)가 잘리지 않도록 여유 있게 폰트 크기 계산
     function getSpineFontSize(title) {
-      var len = title.length;
-      if (len <= 10) return "9.5px";
-      if (len <= 14) return "8.5px";
-      return "7.5px";
+      var cleanLen = title.replace(/\s+/g, "").length;
+      if (cleanLen <= 7) return "9.5px";
+      if (cleanLen <= 11) return "8.5px";
+      if (cleanLen <= 15) return "7.5px";
+      return "6.5px";
     }
 
-    function openNotionPage(url) {
+    // 모바일 무한 로딩 방지: 노션 앱/모바일 브라우저에서 안전하게 페이지 열기
+    function navigateToNotion(url) {
       if (!url) return;
       var cleanUrl = url.replace("https://app.notion.com/", "https://www.notion.so/");
-      var isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-      if (isMobile) {
-        var appUrl = cleanUrl.replace(/^https?:\/\//, "notion://");
-        window.location.href = appUrl;
-        setTimeout(function() {
-          window.open(cleanUrl, "_blank");
-        }, 600);
+      try {
+        if (window.top && window.top !== window) {
+          window.top.location.href = cleanUrl;
+          return;
+        }
+      } catch (e) {}
+      window.open(cleanUrl, "_blank", "noopener,noreferrer");
+    }
+
+    // PC는 바로 열기 / 모바일 터치 기기는 1탭=표지 미리보기, 2탭(또는 팝업 탭)=노션 페이지 열기
+    function handleBookClick(event, el, url) {
+      event.stopPropagation();
+      var isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
+      if (!isTouchDevice) {
+        navigateToNotion(url);
+        return;
+      }
+
+      if (el.classList.contains("active")) {
+        navigateToNotion(url);
       } else {
-        window.open(cleanUrl, "_blank");
+        document.querySelectorAll(".book-item.active").forEach(function(item) {
+          item.classList.remove("active");
+        });
+        el.classList.add("active");
+      }
+    }
+
+    function clearActiveBook(event) {
+      if (!event.target.closest(".book-item")) {
+        document.querySelectorAll(".book-item.active").forEach(function(item) {
+          item.classList.remove("active");
+        });
       }
     }
 
@@ -568,11 +615,12 @@
             "</div>"
           : fallbackSpine;
 
-        return "<div class='book-item' onclick=\"openNotionPage('" + book.url + "')\">" +
+        return "<div class='book-item' onclick=\"handleBookClick(event, this, '" + book.url + "')\">" +
           "<div class='cover-popup'>" +
             coverHtml +
             "<div class='popup-title'>" + book.title + "</div>" +
             (metaText ? "<div class='popup-meta'>" + metaText + "</div>" : "") +
+            "<div class='popup-open-hint'>한 번 더 누르면 열기</div>" +
           "</div>" +
           spineHtml +
         "</div>";
