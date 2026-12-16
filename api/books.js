@@ -30,7 +30,13 @@ function isSpineAspectRatio(buffer) {
   return height >= width * 2.0;
 }
 
-// 공식 서지 규격("268쪽 | 348g")만 정확히 추출하여 본문 인용 숫자(50쪽, 66쪽 등) 오인식 차단
+// 한국 시간(KST) 기준 오늘 날짜(YYYY-MM-DD) 반환
+function getTodayKST() {
+  const now = new Date();
+  const kst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  return kst.toISOString().split('T')[0];
+}
+
 async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -47,7 +53,6 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
   const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
 
   try {
-    // 1. 카카오 다음 책 상세페이지에서 예스24 상품번호(goodsId) 추출 (느슨한 페이지 정규식은 제외)
     if (daumUrl) {
       const daumRes = await fetch(daumUrl, { headers });
       const daumHtml = await daumRes.text();
@@ -58,14 +63,12 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
         goodsId = yesMatch[1];
       }
 
-      // 다음 책 상세 정보 영역의 공식 페이지 항목만 추출
       const daumSpecMatch = daumHtml.match(/페이지<\/dt>\s*<dd[^>]*>\s*(\d{2,4})/i);
       if (daumSpecMatch && daumSpecMatch[1]) {
         autoPages = Number(daumSpecMatch[1]);
       }
     }
 
-    // 2. 다음 웹검색에서 예스24 상품번호 및 공식 규격 스니펫("268쪽 |") 추출
     if (!goodsId || !autoPages) {
       const searchKeyword = isbn13
         ? `site:yes24.com/Product/Goods ${isbn13}`
@@ -82,7 +85,6 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
 
       if (!autoPages) {
         const plainText = searchHtml.replace(/<[^>]+>/g, ' ');
-        // 반드시 뒤에 파이프(|)나 무게(g)가 이어지는 공식 도서 규격만 매칭
         const strictSnippetMatch = plainText.match(/(\d{2,4})\s*쪽\s*\|\s*\d+g/) ||
                                    plainText.match(/(\d{2,4})\s*쪽\s*\|/);
         if (strictSnippetMatch && strictSnippetMatch[1]) {
@@ -91,7 +93,6 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
       }
     }
 
-    // 3. 예스24 상품 상세페이지 품목정보 테이블에서 정확한 총 페이지 수 추출
     if (goodsId && !autoPages) {
       try {
         const yesDetailRes = await fetch(`https://www.yes24.com/Product/Goods/${goodsId}`, { headers });
@@ -104,7 +105,6 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
       } catch (e) {}
     }
 
-    // 4. 알라딘 모바일 상품 상세페이지(ISBN 조회)에서 공식 규격("268쪽 | 348g") 추출
     if (!autoPages && isbn13) {
       try {
         const aladinRes = await fetch(`https://www.aladin.co.kr/m/mproduct.aspx?isbn=${isbn13}`, {
@@ -113,7 +113,6 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
           }
         });
         const aladinHtml = await aladinRes.text();
-        // EUC-KR 깨짐 여부와 무관하게 "숫자 + 1~2글자 + | + 숫자g" 규격 패턴 추출
         const aladinSpecMatch = aladinHtml.match(/(\d{2,4})[^\d|<]{1,3}\|\s*\d+g/);
         if (aladinSpecMatch && aladinSpecMatch[1]) {
           autoPages = Number(aladinSpecMatch[1]);
@@ -121,7 +120,6 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
       } catch (e) {}
     }
 
-    // 5. goodsId가 확보되면 실제 책등(/SIDE/XL, /SIDE/L) 및 고화질 표지(/XL) 검증
     if (goodsId) {
       const spineCandidates = [
         `https://image.yes24.com/goods/${goodsId}/SIDE/XL`,
@@ -209,12 +207,13 @@ module.exports = async (req, res) => {
     }
 
     if (req.method === 'POST') {
-      const { title, author, publisher, pages, cover, url, isbn, status } = req.body;
-      const today = new Date().toISOString().split('T')[0];
+      const { title, author, publisher, pages, cover, url, isbn, status, isManual } = req.body;
+      const today = getTodayKST();
 
+      // 수동 추가일 때도 제목·저자로 책등/표지 탐색은 시도하되, 사용자가 입력한 페이지 수를 우선 적용
       const { spineUrl, autoPages, highResCover } = await fetchBookDetails(title, author, url, cover, isbn);
       const finalPages = Number(pages) > 0 ? Number(pages) : autoPages;
-      const finalCover = highResCover || cover;
+      const finalCover = highResCover || cover || '';
 
       const properties = {
         '책 제목': { title: [{ text: { content: title } }] },
