@@ -30,62 +30,94 @@ function isSpineAspectRatio(buffer) {
   return height >= width * 2.0;
 }
 
-async function fetchYes24SpineViaDaum(title, author, daumUrl) {
+// 다음 책 상세페이지 및 예스24에서 책등 이미지 URL, 고화질 표지, 총 페이지 수 한 번에 추출
+async function fetchBookDetails(title, author, daumUrl, fallbackCover) {
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
     'Accept-Language': 'ko-KR,ko;q=0.9'
   };
 
-  try {
-    let goodsId = '';
+  let goodsId = '';
+  let autoPages = 0;
+  let spineUrl = '';
+  let highResCover = fallbackCover || '';
 
+  try {
+    // 1. 카카오 API가 준 다음 책 상세페이지에서 예스24 상품번호 & 페이지 수 추출
     if (daumUrl) {
       const daumRes = await fetch(daumUrl, { headers });
       const daumHtml = await daumRes.text();
+
       const yesMatch = daumHtml.match(/yes24\.com\/Product\/Goods\/(\d+)/i) ||
                        daumHtml.match(/GoodsNo=(\d+)/i);
       if (yesMatch && yesMatch[1]) {
         goodsId = yesMatch[1];
       }
+
+      // 다음 상세페이지 내 페이지 수 패턴 (예: 324쪽, 324p, 324 페이지)
+      const pageMatch = daumHtml.match(/(\d{2,4})\s*(?:쪽|페이지|p\b)/i);
+      if (pageMatch && pageMatch[1]) {
+        autoPages = Number(pageMatch[1]);
+      }
     }
 
-    if (!goodsId) {
+    // 2. 다음 상세페이지에서 못 찾았을 경우 다음 웹검색에서 예스24 상품번호 & 페이지 수 보조 추출
+    if (!goodsId || !autoPages) {
       const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
       const q = encodeURIComponent(`site:yes24.com/Product/Goods ${cleanTitle} ${author}`);
       const searchRes = await fetch(`https://search.daum.net/search?w=web&q=${q}`, { headers });
       const searchHtml = await searchRes.text();
-      const webMatch = searchHtml.match(/yes24\.com\/Product\/Goods\/(\d+)/i);
-      if (webMatch && webMatch[1]) {
-        goodsId = webMatch[1];
+
+      if (!goodsId) {
+        const webMatch = searchHtml.match(/yes24\.com\/Product\/Goods\/(\d+)/i);
+        if (webMatch && webMatch[1]) {
+          goodsId = webMatch[1];
+        }
       }
-    }
-
-    if (!goodsId) return '';
-
-    const spineCandidates = [
-      `https://image.yes24.com/goods/${goodsId}/SIDE/XL`,
-      `https://image.yes24.com/goods/${goodsId}/SIDE/L`
-    ];
-
-    for (const spineUrl of spineCandidates) {
-      const imgCheck = await fetch(spineUrl, {
-        method: 'GET',
-        headers: { ...headers, 'Referer': 'https://www.yes24.com/' }
-      });
-
-      const contentType = imgCheck.headers.get('content-type') || '';
-      if (imgCheck.ok && contentType.startsWith('image/')) {
-        const buffer = Buffer.from(await imgCheck.arrayBuffer());
-        if (buffer.length > 1000 && isSpineAspectRatio(buffer)) {
-          return spineUrl;
+      if (!autoPages) {
+        const webPageMatch = searchHtml.match(/(\d{2,4})\s*쪽/);
+        if (webPageMatch && webPageMatch[1]) {
+          autoPages = Number(webPageMatch[1]);
         }
       }
     }
 
-    return '';
-  } catch (e) {
-    return '';
-  }
+    // 3. goodsId가 확보되면 실제 책등(/SIDE/XL, /SIDE/L) 및 고화질 표지(/XL) 검증
+    if (goodsId) {
+      const spineCandidates = [
+        `https://image.yes24.com/goods/${goodsId}/SIDE/XL`,
+        `https://image.yes24.com/goods/${goodsId}/SIDE/L`
+      ];
+
+      for (const candidate of spineCandidates) {
+        const imgCheck = await fetch(candidate, {
+          method: 'GET',
+          headers: { ...headers, 'Referer': 'https://www.yes24.com/' }
+        });
+
+        const contentType = imgCheck.headers.get('content-type') || '';
+        if (imgCheck.ok && contentType.startsWith('image/')) {
+          const buffer = Buffer.from(await imgCheck.arrayBuffer());
+          if (buffer.length > 1000 && isSpineAspectRatio(buffer)) {
+            spineUrl = candidate;
+            break;
+          }
+        }
+      }
+
+      // 노션 커버용 고화질 표지 확인 (카카오 썸네일보다 선명한 XL 표지)
+      const xlCover = `https://image.yes24.com/goods/${goodsId}/XL`;
+      const coverCheck = await fetch(xlCover, {
+        method: 'HEAD',
+        headers: { ...headers, 'Referer': 'https://www.yes24.com/' }
+      });
+      if (coverCheck.ok) {
+        highResCover = xlCover;
+      }
+    }
+  } catch (e) {}
+
+  return { spineUrl, autoPages, highResCover };
 }
 
 module.exports = async (req, res) => {
@@ -139,17 +171,20 @@ module.exports = async (req, res) => {
       return res.status(200).json({ items });
     }
 
-    // 2. 선택한 책을 노션 DB에 자동 등록
+    // 2. 선택한 책을 노션 DB에 자동 등록 (페이지 수 자동 추출 + 노션 커버 자동 적용)
     if (req.method === 'POST') {
       const { title, author, publisher, pages, cover, url, status } = req.body;
       const today = new Date().toISOString().split('T')[0];
 
-      const autoSpineUrl = await fetchYes24SpineViaDaum(title, author, url);
+      const { spineUrl, autoPages, highResCover } = await fetchBookDetails(title, author, url, cover);
+      // 사용자가 직접 입력한 페이지 수가 있으면 우선 사용하고, 비워뒀으면 자동 추출된 페이지 수 사용
+      const finalPages = Number(pages) > 0 ? Number(pages) : autoPages;
+      const finalCover = highResCover || cover;
 
       const properties = {
         '책 제목': { title: [{ text: { content: title } }] },
         '저자': { rich_text: [{ text: { content: author || '' } }] },
-        '총 페이지': { number: Number(pages) || 0 },
+        '총 페이지': { number: finalPages },
         '현황': { status: { name: status || '완료' } }
       };
 
@@ -161,24 +196,39 @@ module.exports = async (req, res) => {
         properties['완독일'] = { date: { start: today } };
       }
 
-      if (cover) {
+      if (finalCover) {
         properties['책 표지'] = {
-          files: [{ name: 'cover.jpg', type: 'external', external: { url: cover } }]
+          files: [{ name: 'cover.jpg', type: 'external', external: { url: finalCover } }]
         };
       }
 
-      if (autoSpineUrl) {
+      if (spineUrl) {
         properties['책등 이미지'] = {
-          files: [{ name: 'spine.jpg', type: 'external', external: { url: autoSpineUrl } }]
+          files: [{ name: 'spine.jpg', type: 'external', external: { url: spineUrl } }]
         };
       }
 
-      const created = await notion.pages.create({
+      const pagePayload = {
         parent: { database_id: databaseId },
         properties
-      });
+      };
 
-      return res.status(200).json({ success: true, id: created.id, spineFound: !!autoSpineUrl });
+      // 노션 페이지 상단 커버 이미지에 책 표지 자동 삽입
+      if (finalCover) {
+        pagePayload.cover = {
+          type: 'external',
+          external: { url: finalCover }
+        };
+      }
+
+      const created = await notion.pages.create(pagePayload);
+
+      return res.status(200).json({
+        success: true,
+        id: created.id,
+        spineFound: !!spineUrl,
+        pages: finalPages
+      });
     }
 
     // 3. 기본 책장 목록 불러오기 (GET)
