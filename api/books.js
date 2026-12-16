@@ -1,6 +1,39 @@
 const { Client } = require('@notionhq/client');
 
-// 다음(Daum) 책 상세페이지에서 예스24 상품 번호(goodsId)를 추출해 실제 책등 이미지 조회
+// 이미지 바이너리(JPEG/PNG)에서 가로·세로 픽셀 크기를 읽어 실제 책등(세로로 긴 비율)인지 판별
+function isSpineAspectRatio(buffer) {
+  if (!buffer || buffer.length < 24) return false;
+
+  let width = 0;
+  let height = 0;
+
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47) {
+    width = buffer.readUInt32BE(16);
+    height = buffer.readUInt32BE(20);
+  } else if (buffer[0] === 0xFF && buffer[1] === 0xD8) {
+    let i = 2;
+    while (i < buffer.length - 9) {
+      if (buffer[i] === 0xFF) {
+        const marker = buffer[i + 1];
+        if (marker === 0xC0 || marker === 0xC1 || marker === 0xC2) {
+          height = buffer.readUInt16BE(i + 5);
+          width = buffer.readUInt16BE(i + 7);
+          break;
+        }
+        const segmentLength = buffer.readUInt16BE(i + 2);
+        i += 2 + segmentLength;
+      } else {
+        i++;
+      }
+    }
+  }
+
+  if (width === 0 || height === 0) return false;
+  // 실제 책등은 세로가 가로보다 최소 2.5배 이상 길어야 함 (앞/뒷표지 혼입 차단)
+  return height >= width * 2.5;
+}
+
+// 다음(Daum)에서 예스24 상품 번호를 추출한 뒤 실제 책등 전용 URL(/S/L, /S/XL) 검증
 async function fetchYes24SpineViaDaum(title, author, daumUrl) {
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -21,7 +54,7 @@ async function fetchYes24SpineViaDaum(title, author, daumUrl) {
       }
     }
 
-    // 2. 다음 페이지에서 못 찾았을 경우 다음 통합검색 HTML에서 예스24 상품 ID 추출
+    // 2. 다음 상세페이지에서 못 찾았을 경우 다음 웹검색에서 예스24 상품 번호 추출
     if (!goodsId) {
       const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
       const q = encodeURIComponent(`site:yes24.com/Product/Goods ${cleanTitle} ${author}`);
@@ -35,18 +68,26 @@ async function fetchYes24SpineViaDaum(title, author, daumUrl) {
 
     if (!goodsId) return '';
 
-    // 3. 추출한 goodsId로 예스24 실제 책등(/B/L) 존재 여부 및 유효 용량 검증
-    const spineUrl = `https://image.yes24.com/goods/${goodsId}/B/L`;
-    const imgCheck = await fetch(spineUrl, {
-      method: 'GET',
-      headers: { ...headers, 'Referer': 'https://www.yes24.com/' }
-    });
+    // 3. 예스24 실제 책등(Side) 이미지 경로 후보군 (/B/L은 뒷표지이므로 제외하고 /S/L, /S/XL 확인)
+    const spineCandidates = [
+      `https://image.yes24.com/goods/${goodsId}/S/L`,
+      `https://image.yes24.com/goods/${goodsId}/S/XL`,
+      `https://image.yes24.com/goods/${goodsId}/S/M`
+    ];
 
-    const contentType = imgCheck.headers.get('content-type') || '';
-    if (imgCheck.ok && contentType.startsWith('image/')) {
-      const buf = await imgCheck.arrayBuffer();
-      if (buf.byteLength > 1500) {
-        return spineUrl;
+    for (const spineUrl of spineCandidates) {
+      const imgCheck = await fetch(spineUrl, {
+        method: 'GET',
+        headers: { ...headers, 'Referer': 'https://www.yes24.com/' }
+      });
+
+      const contentType = imgCheck.headers.get('content-type') || '';
+      if (imgCheck.ok && contentType.startsWith('image/')) {
+        const buffer = Buffer.from(await imgCheck.arrayBuffer());
+        // 용량이 1KB 이상이고 세로/가로 비율이 실제 책등(2.5배 이상)일 때만 채택
+        if (buffer.length > 1000 && isSpineAspectRatio(buffer)) {
+          return spineUrl;
+        }
       }
     }
 
