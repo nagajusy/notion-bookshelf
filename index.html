@@ -142,13 +142,13 @@
       z-index: 99;
       text-align: center;
       width: 120px;
+      pointer-events: none;
     }
-    @media (hover: hover) {
-      .book-item:hover .cover-popup { display: block; pointer-events: none; }
+    @media (hover: hover) and (pointer: fine) {
+      .book-item:hover .cover-popup { display: block; }
     }
     .book-item.active .cover-popup {
       display: block;
-      pointer-events: auto;
     }
     .cover-popup img {
       width: 96px;
@@ -429,6 +429,10 @@
     var searchedItems = [];
     var selectedManualColor = "";
 
+    function isMobileDevice() {
+      return /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+    }
+
     function getBookColor(book) {
       if (book && book.spineColor && book.spineColor.trim()) {
         return book.spineColor.trim();
@@ -468,39 +472,28 @@
       return "6.5px";
     }
 
-    // 모바일에서는 notion:// 딥링크로 노션 앱 본체에 직접 연결(로그인 요구 차단), PC에서는 https 새 탭 열기
-    // 노션 URL에서 32자리 페이지 ID만 추출해 모바일 노션 앱 전용 딥링크(notion://페이지ID) 생성
     function getTargetHref(url) {
       if (!url) return "#";
-      var cleanUrl = url.replace("https://app.notion.com/", "https://www.notion.so/");
-      var isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
-      if (isTouchDevice) {
-        var idMatch = cleanUrl.match(/([a-f0-9]{32})/i);
-        if (idMatch && idMatch[1]) {
-          return "notion://" + idMatch[1];
-        }
-        return cleanUrl;
-      }
-      return cleanUrl;
+      return url.replace("https://app.notion.com/", "https://www.notion.so/");
     }
 
     function handleBookClick(event, el) {
-      var isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
-      if (!isTouchDevice) {
-        // PC에서는 <a> 태그 기본 동작(새 탭 열기) 그대로 실행
+      // PC에서는 아무것도 가로채지 않고 <a> 태그 기본 동작(새 탭에서 실제 노션 페이지 열기) 즉시 실행
+      if (!isMobileDevice()) {
         return;
       }
 
-      // 모바일: 첫 번째 탭은 기본 이동을 막고 책 표지 팝업만 활성화
-      if (!el.classList.contains("active")) {
-        event.preventDefault();
-        event.stopPropagation();
-        document.querySelectorAll(".book-item.active").forEach(function(item) {
-          item.classList.remove("active");
-        });
+      // 모바일에서는 샌드박스 로그인/먹통 방지를 위해 표지 팝업 토글 전용으로만 동작
+      event.preventDefault();
+      event.stopPropagation();
+
+      var wasActive = el.classList.contains("active");
+      document.querySelectorAll(".book-item.active").forEach(function(item) {
+        item.classList.remove("active");
+      });
+      if (!wasActive) {
         el.classList.add("active");
       }
-      // 이미 active 상태(표지 팝업이 열린 상태)에서 한 번 더 탭하면 preventDefault 없이 <a href="notion://...">가 즉시 실행됨
     }
 
     function clearActiveBook(event) {
@@ -575,9 +568,6 @@
         return;
       }
 
-      var isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
-      var linkTarget = "_blank";
-
       shelf.innerHTML = filtered.map(function(book) {
         var bgColor = getBookColor(book);
         var textColor = getContrastTextColor(bgColor);
@@ -610,7 +600,7 @@
             "</div>"
           : fallbackSpine;
 
-        return "<a class='book-item' href='" + hrefUrl + "' target='" + linkTarget + "' rel='noopener noreferrer' onclick='handleBookClick(event, this)'>" +
+        return "<a class='book-item' href='" + hrefUrl + "' target='_blank' rel='noopener noreferrer' onclick='handleBookClick(event, this)'>" +
           "<div class='cover-popup'>" +
             coverHtml +
             "<div class='popup-title'>" + book.title + "</div>" +
