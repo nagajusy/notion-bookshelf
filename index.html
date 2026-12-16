@@ -16,8 +16,14 @@
     .header {
       display: flex;
       justify-content: space-between;
-      align-items: center;
+      align-items: flex-start;
       margin-bottom: 12px;
+    }
+    .header-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      align-items: flex-end;
     }
     select {
       appearance: none;
@@ -37,27 +43,44 @@
       outline: none;
     }
     .add-btn {
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
       background: #1a1a1a;
       color: #ffffff;
-      border: none;
-      padding: 8px 14px;
+      border: 1px solid #1a1a1a;
+      padding: 7px 12px;
       cursor: pointer;
+      width: 118px;
+      text-align: center;
     }
     .add-btn:hover { background: #37352f; }
-    .shelf-wrapper { position: relative; padding-top: 10px; }
+    .add-btn.secondary {
+      background: #ffffff;
+      color: #1a1a1a;
+    }
+    .add-btn.secondary:hover { background: #f1f1ef; }
+
+    .shelf-wrapper {
+      position: relative;
+      padding-top: 10px;
+      border-bottom: 12px solid #1a1a1a;
+      box-shadow: 0 6px 12px -6px rgba(0, 0, 0, 0.25);
+    }
+    /* 모바일/좁은 화면에서도 줄바꿈 없이 옆으로 드래그 가능한 가로 스크롤 책장 */
     .shelf {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: flex-end;
       gap: 4px;
       min-height: 210px;
       padding: 12px 135px 0 16px;
-      border-bottom: 12px solid #1a1a1a;
-      box-shadow: 0 6px 12px -6px rgba(0, 0, 0, 0.25);
-      overflow: visible;
+      overflow-x: auto;
+      overflow-y: visible;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
     }
+    .shelf::-webkit-scrollbar { display: none; }
+
     .book-item {
       position: relative;
       cursor: pointer;
@@ -116,7 +139,9 @@
       width: 120px;
       pointer-events: none;
     }
-    .book-item:hover .cover-popup { display: block; }
+    @media (hover: hover) {
+      .book-item:hover .cover-popup { display: block; }
+    }
     .cover-popup img {
       width: 96px;
       height: 138px;
@@ -228,13 +253,6 @@
     }
     .result-sub { font-size: 11px; color: #666; margin-top: 2px; }
     .select-actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
-    .page-input {
-      width: 54px;
-      padding: 5px 6px;
-      font-size: 11px;
-      border: 1px solid #ccc;
-      text-align: right;
-    }
     .select-actions button {
       padding: 6px 8px;
       font-size: 11px;
@@ -243,12 +261,53 @@
       cursor: pointer;
     }
     .select-actions button.primary { background: #1a1a1a; color: #fff; }
+
+    /* 수동 추가 폼 스타일 */
+    .manual-form {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .manual-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 4px;
+    }
+    .manual-header h3 { font-size: 15px; font-weight: 700; }
+    .manual-field { display: flex; flex-direction: column; gap: 4px; }
+    .manual-field label { font-size: 12px; font-weight: 600; color: #555; }
+    .manual-field input {
+      padding: 8px 10px;
+      border: 1px solid #ccc;
+      font-size: 13px;
+      outline: none;
+    }
+    .manual-field input:focus { border-color: #1a1a1a; }
+    .manual-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+      margin-top: 6px;
+    }
+    .manual-actions button {
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid #1a1a1a;
+      background: #fff;
+      cursor: pointer;
+    }
+    .manual-actions button.primary { background: #1a1a1a; color: #fff; }
   </style>
 </head>
 <body>
   <div class="header">
     <select id="yearSelect"></select>
-    <button class="add-btn" onclick="openModal()">+ 책 검색 추가</button>
+    <div class="header-actions">
+      <button class="add-btn" onclick="openModal()">+ 책 검색 추가</button>
+      <button class="add-btn secondary" onclick="openManualModal()">+ 책 수동 추가</button>
+    </div>
   </div>
 
   <div class="shelf-wrapper">
@@ -257,6 +316,7 @@
 
   <div class="footer" id="summary"></div>
 
+  <!-- 책 검색 추가 모달 -->
   <div class="modal-bg" id="modalBg" onclick="if(event.target===this) closeModal()">
     <div class="modal">
       <div class="modal-top">
@@ -266,6 +326,38 @@
       </div>
       <div class="results" id="searchResults">
         <div style="font-size:12px;color:#888;text-align:center;padding:20px;">검색어를 입력하고 검색 버튼을 누르세요.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 책 수동 추가 모달 -->
+  <div class="modal-bg" id="manualModalBg" onclick="if(event.target===this) closeManualModal()">
+    <div class="modal">
+      <div class="manual-header">
+        <h3>책 수동 추가</h3>
+        <button style="padding:5px 10px;background:#888;color:#fff;border:none;cursor:pointer;font-size:12px;" onclick="closeManualModal()">닫기</button>
+      </div>
+      <div class="manual-form" id="manualFormBody">
+        <div class="manual-field">
+          <label>책 제목 *</label>
+          <input type="text" id="manualTitle" placeholder="예: 불편한 편의점" />
+        </div>
+        <div class="manual-field">
+          <label>저자</label>
+          <input type="text" id="manualAuthor" placeholder="예: 김호연" />
+        </div>
+        <div class="manual-field">
+          <label>출판사</label>
+          <input type="text" id="manualPublisher" placeholder="예: 나무옆의자" />
+        </div>
+        <div class="manual-field">
+          <label>총 페이지</label>
+          <input type="number" id="manualPages" placeholder="예: 268" />
+        </div>
+        <div class="manual-actions">
+          <button class="primary" onclick="submitManualBook('완료')">완독으로 추가</button>
+          <button onclick="submitManualBook('읽는 중')">읽는 중으로 추가</button>
+        </div>
       </div>
     </div>
   </div>
@@ -296,6 +388,23 @@
       if (len <= 10) return "11px";
       if (len <= 14) return "9.5px";
       return "8.5px";
+    }
+
+    // 모바일/앱 환경에서 로그인 요구 없이 노션 앱 또는 부모 프레임으로 페이지 열기
+    function openNotionPage(url) {
+      if (!url) return;
+      var cleanUrl = url.replace("https://app.notion.com/", "https://www.notion.so/");
+      var isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+      if (isMobile) {
+        // 모바일 노션 앱 스킴으로 직접 호출하여 앱 내 페이지 열기 유도
+        var appUrl = cleanUrl.replace(/^https?:\/\//, "notion://");
+        window.location.href = appUrl;
+        setTimeout(function() {
+          window.open(cleanUrl, "_blank");
+        }, 600);
+      } else {
+        window.open(cleanUrl, "_blank");
+      }
     }
 
     async function init() {
@@ -377,7 +486,7 @@
             "</div>"
           : fallbackSpine;
 
-        return "<div class='book-item' onclick=\"window.open('" + book.url + "', '_blank')\">" +
+        return "<div class='book-item' onclick=\"openNotionPage('" + book.url + "')\">" +
           "<div class='cover-popup'>" +
             coverHtml +
             "<div class='popup-title'>" + book.title + "</div>" +
@@ -401,6 +510,19 @@
 
     function closeModal() {
       document.getElementById("modalBg").style.display = "none";
+    }
+
+    function openManualModal() {
+      document.getElementById("manualTitle").value = "";
+      document.getElementById("manualAuthor").value = "";
+      document.getElementById("manualPublisher").value = "";
+      document.getElementById("manualPages").value = "";
+      document.getElementById("manualModalBg").style.display = "flex";
+      document.getElementById("manualTitle").focus();
+    }
+
+    function closeManualModal() {
+      document.getElementById("manualModalBg").style.display = "none";
     }
 
     async function searchBooks() {
@@ -445,7 +567,6 @@
 
     async function addBook(idx, status) {
       var book = searchedItems[idx];
-
       var box = document.getElementById("searchResults");
       box.innerHTML = "<div style='font-size:13px;font-weight:600;text-align:center;padding:30px;'>책 정보(표지·책등·페이지 수)를 불러와 등록하는 중...</div>";
 
@@ -472,6 +593,50 @@
         }
       } catch (err) {
         box.innerHTML = "<div style='color:red;font-size:12px;padding:16px;line-height:1.5;'><strong>통신 오류:</strong><br>" + err.message + "</div>";
+      }
+    }
+
+    async function submitManualBook(status) {
+      var title = document.getElementById("manualTitle").value.trim();
+      var author = document.getElementById("manualAuthor").value.trim();
+      var publisher = document.getElementById("manualPublisher").value.trim();
+      var pages = Number(document.getElementById("manualPages").value) || 0;
+
+      if (!title) {
+        alert("책 제목을 입력해 주세요.");
+        document.getElementById("manualTitle").focus();
+        return;
+      }
+
+      var formBody = document.getElementById("manualFormBody");
+      var backupHtml = formBody.innerHTML;
+      formBody.innerHTML = "<div style='font-size:13px;font-weight:600;text-align:center;padding:30px;'>노션 DB에 등록하는 중...</div>";
+
+      try {
+        var res = await fetch("/api/books", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: title,
+            author: author,
+            publisher: publisher,
+            pages: pages,
+            status: status,
+            isManual: true
+          })
+        });
+        var result = await res.json();
+        if (result.success) {
+          closeManualModal();
+          formBody.innerHTML = backupHtml;
+          init();
+        } else {
+          formBody.innerHTML = backupHtml;
+          alert("등록 실패: " + (result.error || "알 수 없는 오류"));
+        }
+      } catch (err) {
+        formBody.innerHTML = backupHtml;
+        alert("통신 오류: " + err.message);
       }
     }
 
