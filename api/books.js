@@ -30,7 +30,7 @@ function isSpineAspectRatio(buffer) {
   return height >= width * 2.0;
 }
 
-// ISBN 기반 알라딘 상세 규격에서 정확한 총 페이지 수 추출 + 예스24 책등·고화질 표지 추출
+// 예스24 상세페이지·다음 검색·알라딘(UTF-8/ASCII 패턴)에서 정확한 총 페이지 수 및 책등 추출
 async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -42,31 +42,12 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
   let spineUrl = '';
   let highResCover = fallbackCover || '';
 
-  // 카카오 API isbn은 "ISBN10 ISBN13" 형태이므로 13자리 ISBN 우선 추출
   const isbnList = (isbn || '').trim().split(/\s+/).filter(Boolean);
   const isbn13 = isbnList.find((code) => code.length === 13) || isbnList[0] || '';
+  const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
 
   try {
-    // 1. 알라딘 모바일 상품 상세페이지(ISBN 직접 조회)에서 도서 규격 영역의 정확한 페이지 수 추출
-    if (isbn13) {
-      const aladinUrl = `https://www.aladin.co.kr/m/mproduct.aspx?ISBN=${isbn13}`;
-      const aladinRes = await fetch(aladinUrl, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
-        }
-      });
-      const aladinHtml = await aladinRes.text();
-
-      // 알라딘 도서 사양 표기 패턴 우선 매칭 (예: "268쪽 | 348g | 135*200mm" 또는 "580쪽")
-      const specMatch = aladinHtml.match(/(\d{2,4})\s*쪽\s*\|\s*\d+g/) ||
-                        aladinHtml.match(/(\d{2,4})\s*쪽\s*\|/) ||
-                        aladinHtml.match(/class="[^"]*info[^"]*"[^>]*>[^<]*?(\d{2,4})\s*쪽/);
-      if (specMatch && specMatch[1]) {
-        autoPages = Number(specMatch[1]);
-      }
-    }
-
-    // 2. 카카오 다음 책 상세페이지에서 예스24 상품번호(goodsId) 추출
+    // 1. 카카오 다음 책 상세페이지에서 예스24 상품번호(goodsId) 및 페이지 수 추출
     if (daumUrl) {
       const daumRes = await fetch(daumUrl, { headers });
       const daumHtml = await daumRes.text();
@@ -76,22 +57,69 @@ async function fetchBookDetails(title, author, daumUrl, fallbackCover, isbn) {
       if (yesMatch && yesMatch[1]) {
         goodsId = yesMatch[1];
       }
-    }
 
-    // 3. 다음 상세페이지에서 못 찾았을 경우 다음 웹검색(ISBN 또는 제목+저자)으로 예스24 상품번호 추출
-    if (!goodsId) {
-      const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
-      const searchKeyword = isbn13 ? `site:yes24.com/Product/Goods ${isbn13}` : `site:yes24.com/Product/Goods ${cleanTitle} ${author}`;
-      const searchRes = await fetch(`https://search.daum.net/search?w=web&q=${encodeURIComponent(searchKeyword)}`, { headers });
-      const searchHtml = await searchRes.text();
-
-      const webMatch = searchHtml.match(/yes24\.com\/Product\/Goods\/(\d+)/i);
-      if (webMatch && webMatch[1]) {
-        goodsId = webMatch[1];
+      // 다음 책 상세 정보 영역("페이지" 또는 "쪽" 표기)
+      const daumPageMatch = daumHtml.match(/페이지<\/dt>\s*<dd[^>]*>\s*(\d{2,4})/i) ||
+                            daumHtml.match(/(\d{2,4})\s*쪽/);
+      if (daumPageMatch && daumPageMatch[1]) {
+        autoPages = Number(daumPageMatch[1]);
       }
     }
 
-    // 4. goodsId가 확보되면 실제 책등(/SIDE/XL, /SIDE/L) 및 고화질 표지(/XL) 검증
+    // 2. 다음 웹검색에서 예스24 상품번호 및 페이지 수 스니펫("268쪽") 추출
+    if (!goodsId || !autoPages) {
+      const searchKeyword = isbn13
+        ? `site:yes24.com/Product/Goods ${isbn13}`
+        : `site:yes24.com/Product/Goods ${cleanTitle} ${author}`;
+      const searchRes = await fetch(`https://search.daum.net/search?w=web&q=${encodeURIComponent(searchKeyword)}`, { headers });
+      const searchHtml = await searchRes.text();
+
+      if (!goodsId) {
+        const webMatch = searchHtml.match(/yes24\.com\/Product\/Goods\/(\d+)/i);
+        if (webMatch && webMatch[1]) {
+          goodsId = webMatch[1];
+        }
+      }
+
+      if (!autoPages) {
+        // 태그를 제거한 순수 텍스트에서 "268쪽" 패턴 탐색
+        const plainText = searchHtml.replace(/<[^>]+>/g, ' ');
+        const snippetPageMatch = plainText.match(/(\d{2,4})\s*쪽/);
+        if (snippetPageMatch && snippetPageMatch[1]) {
+          autoPages = Number(snippetPageMatch[1]);
+        }
+      }
+    }
+
+    // 3. 예스24 상품 상세페이지에서 도서 품목정보 테이블의 페이지 수 추출
+    if (goodsId && !autoPages) {
+      try {
+        const yesDetailRes = await fetch(`https://www.yes24.com/Product/Goods/${goodsId}`, { headers });
+        const yesHtml = await yesDetailRes.text();
+        // 예스24 품목정보 테이블: <th ...>쪽수, 무게, 크기</th><td ...>268쪽 | 348g | ...
+        const yesPageMatch = yesHtml.match(/<td[^>]*class="txt lastCol"[^>]*>\s*(\d{2,4})\s*쪽/i) ||
+                             yesHtml.match(/(\d{2,4})\s*쪽\s*\|\s*\d+g/);
+        if (yesPageMatch && yesPageMatch[1]) {
+          autoPages = Number(yesPageMatch[1]);
+        }
+      } catch (e) {}
+    }
+
+    // 4. 그래도 못 찾았으면 다음 책 검색 탭(w=book) 결과에서 페이지 수 추출
+    if (!autoPages) {
+      try {
+        const bookQ = encodeURIComponent(isbn13 || `${cleanTitle} ${author}`.trim());
+        const daumBookRes = await fetch(`https://search.daum.net/search?w=book&q=${bookQ}`, { headers });
+        const daumBookHtml = await daumBookRes.text();
+        const plainBookText = daumBookHtml.replace(/<[^>]+>/g, ' ');
+        const bookPageMatch = plainBookText.match(/(\d{2,4})\s*쪽/);
+        if (bookPageMatch && bookPageMatch[1]) {
+          autoPages = Number(bookPageMatch[1]);
+        }
+      } catch (e) {}
+    }
+
+    // 5. goodsId가 확보되면 실제 책등(/SIDE/XL, /SIDE/L) 및 고화질 표지(/XL) 검증
     if (goodsId) {
       const spineCandidates = [
         `https://image.yes24.com/goods/${goodsId}/SIDE/XL`,
@@ -135,7 +163,6 @@ module.exports = async (req, res) => {
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   try {
-    // 0. 예스24 이미지 핫링크 차단 우회 프록시
     if (req.method === 'GET' && req.query.img) {
       const imgRes = await fetch(req.query.img, {
         headers: {
@@ -155,7 +182,6 @@ module.exports = async (req, res) => {
     const databaseId = process.env.NOTION_DATABASE_ID;
     const kakaoKey = process.env.KAKAO_REST_API_KEY;
 
-    // 1. 카카오 책 검색 API 요청 (?q=검색어) — isbn 포함 반환
     if (req.method === 'GET' && req.query.q) {
       const q = encodeURIComponent(req.query.q);
       const url = `https://dapi.kakao.com/v3/search/book?query=${q}&size=10`;
@@ -180,7 +206,6 @@ module.exports = async (req, res) => {
       return res.status(200).json({ items });
     }
 
-    // 2. 선택한 책을 노션 DB에 자동 등록
     if (req.method === 'POST') {
       const { title, author, publisher, pages, cover, url, isbn, status } = req.body;
       const today = new Date().toISOString().split('T')[0];
@@ -238,7 +263,6 @@ module.exports = async (req, res) => {
       });
     }
 
-    // 3. 기본 책장 목록 불러오기 (GET)
     const response = await notion.databases.query({
       database_id: databaseId,
       sorts: [{ property: '완독일', direction: 'ascending' }]
