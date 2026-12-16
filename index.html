@@ -89,10 +89,9 @@
     }
     .book-item:hover { transform: translateY(-6px); z-index: 20; }
     .spine-img {
-      max-height: 195px;
-      height: auto;
+      height: 195px;
       width: auto;
-      max-width: 65px;
+      max-width: 68px;
       object-fit: contain;
       display: block;
       border-radius: 2px 2px 0 0;
@@ -376,10 +375,11 @@
     }
 
     function getSpineWidth(pages) {
-      var p = Number(pages) || 250;
-      var width = Math.round(18 + (p * 0.055));
-      if (width < 26) width = 26;
-      if (width > 64) width = 64;
+      var p = Number(pages);
+      if (!p || p <= 0) p = 250;
+      var width = Math.round(18 + (p * 0.06));
+      if (width < 24) width = 24;
+      if (width > 68) width = 68;
       return width;
     }
 
