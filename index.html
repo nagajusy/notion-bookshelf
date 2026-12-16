@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Bookshelf</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: transparent;
+      color: #37352f;
+      padding: 16px;
+      user-select: none;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    select {
+      font-size: 18px;
+      font-weight: 700;
+      border: none;
+      background: #f1f1ef;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      color: #37352f;
+    }
+    .shelf-wrapper {
+      position: relative;
+      padding-top: 120px; /* 표지 팝업 공간 확보 */
+    }
+    .shelf {
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      min-height: 210px;
+      padding: 0 16px;
+      border-bottom: 12px solid #d4c4b5;
+      box-shadow: 0 6px 12px -6px rgba(0,0,0,0.15);
+      overflow-x: auto;
+    }
+    .book-item {
+      position: relative;
+      cursor: pointer;
+      transition: transform 0.2s ease;
+      flex-shrink: 0;
+    }
+    .book-item:hover {
+      transform: translateY(-6px);
+      z-index: 10;
+    }
+    .spine-img {
+      height: 195px;
+      width: auto;
+      max-width: 55px;
+      object-fit: cover;
+      display: block;
+      border-radius: 2px 2px 0 0;
+      box-shadow: 2px 0 5px rgba(0,0,0,0.15);
+    }
+    .spine-fallback {
+      height: 195px;
+      width: 34px;
+      background: #5c6b73;
+      color: #fff;
+      writing-mode: vertical-rl;
+      text-orientation: upright;
+      font-size: 11px;
+      padding: 8px 4px;
+      display: flex;
+      align-items: center;
+      border-radius: 2px 2px 0 0;
+    }
+    /* 커서 올렸을 때 뜨는 작은 책 표지 팝업 */
+    .cover-popup {
+      display: none;
+      position: absolute;
+      bottom: 205px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #fff;
+      padding: 6px;
+      border-radius: 6px;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.2);
+      z-index: 99;
+      text-align: center;
+      width: 105px;
+      pointer-events: none;
+    }
+    .book-item:hover .cover-popup {
+      display: block;
+    }
+    .cover-popup img {
+      width: 90px;
+      height: 130px;
+      object-fit: cover;
+      border-radius: 3px;
+      display: block;
+      margin: 0 auto 4px;
+    }
+    .cover-popup span {
+      font-size: 11px;
+      font-weight: 600;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      line-height: 1.2;
+    }
+    .footer {
+      margin-top: 12px;
+      font-size: 13px;
+      color: #787774;
+      display: flex;
+      gap: 16px;
+    }
+    .footer strong { color: #37352f; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <select id="yearSelect"></select>
+  </div>
+
+  <div class="shelf-wrapper">
+    <div class="shelf" id="shelf">로딩 중...</div>
+  </div>
+
+  <div class="footer" id="summary"></div>
+
+  <script>
+    let allBooks = [];
+
+    async function init() {
+      const res = await fetch('/api/books');
+      const data = await res.json();
+      // '완독' 상태인 책만 표시
+      allBooks = (data.books || []).filter(b => b.status === '완독');
+
+      const years = [...new Set(allBooks.map(b => b.year))].sort().reverse();
+      if (years.length === 0) years.push(new Date().getFullYear().toString());
+
+      const select = document.getElementById('yearSelect');
+      select.innerHTML = years.map(y => `<option value="${y}">${y}년 책장</option>`).join('');
+      select.addEventListener('change', () => renderShelf(select.value));
+
+      renderShelf(years[0]);
+    }
+
+    function renderShelf(year) {
+      const shelf = document.getElementById('shelf');
+      const summary = document.getElementById('summary');
+      const filtered = allBooks.filter(b => b.year === year);
+
+      if (filtered.length === 0) {
+        shelf.innerHTML = '<div style="padding:20px;color:#999;font-size:14px;">완독한 책이 없습니다.</div>';
+        summary.innerHTML = '';
+        return;
+      }
+
+      shelf.innerHTML = filtered.map(book => `
+        <div class="book-item" onclick="window.open('${book.url}', '_blank')">
+          <div class="cover-popup">
+            ${book.coverImg ? `<img src="${book.coverImg}" alt="${book.title}" />` : ''}
+            <span>${book.title}</span>
+          </div>
+          ${book.spineImg
+            ? `<img class="spine-img" src="${book.spineImg}" alt="${book.title}" />`
+            : `<div class="spine-fallback">${book.title.slice(0, 8)}</div>`
+          }
+        </div>
+      `).join('');
+
+      const totalBooks = filtered.length;
+      const totalPages = filtered.reduce((sum, b) => sum + (b.pages || 0), 0);
+      summary.innerHTML = `
+        <span>읽은 권수: <strong>${totalBooks}권</strong></span>
+        <span>총 페이지: <strong>${totalPages.toLocaleString()}p</strong></span>
+      `;
+    }
+
+    init();
+  </script>
+</body>
+</html>
