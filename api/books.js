@@ -1,43 +1,52 @@
 const { Client } = require('@notionhq/client');
 
-// 예스24 검색 및 상품 상세 페이지에서 실제 책등 이미지 URL 추출
-async function fetchYes24Spine(title, author) {
-  const headers = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-    'Referer': 'https://www.yes24.com/'
-  };
+// ISBN 및 도서명 기반으로 실제 책등 이미지 탐색 (해외 IP 차단 없는 방식)
+async function fetchBookSpine(title, author, isbn) {
+  const cleanIsbn = (isbn || '').split(' ').pop().trim(); // 13자리 ISBN 추출
 
+  // 1. 교보문고 & 예스24 책등 후보 URL 목록
+  const candidates = [];
+  if (cleanIsbn && cleanIsbn.length === 13) {
+    // 교보문고 책등(Side) 이미지 표준 경로
+    candidates.push(`https://contents.kyobobook.co.kr/pdt/${cleanIsbn}_B.jpg`);
+    candidates.push(`https://image.kyobobook.co.kr/images/book/large/${cleanIsbn.slice(-3)}/l${cleanIsbn}_B.jpg`);
+  }
+
+  // 2. 알라딘 웹 검색(모바일/구버전 경량 페이지)에서 ItemId 추출 후 책등 확인
   try {
-    const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
-    const query = encodeURIComponent(cleanTitle);
+    const query = encodeURIComponent(cleanIsbn || title.replace(/\([^)]*\)/g, '').trim());
+    const aladinRes = await fetch(`https://www.aladin.co.kr/m/msearch.aspx?SearchTarget=Book&SearchWord=${query}`, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
+      }
+    });
+    const aladinHtml = await aladinRes.text();
+    const itemMatch = aladinHtml.match(/ItemId=(\d+)/i);
+    if (itemMatch && itemMatch[1]) {
+      const itemId = itemMatch[1];
+      // 알라딘 책등(Spine) 이미지 경로
+      candidates.push(`https://image.aladin.co.kr/product/${itemId.slice(0, -2)}/${itemId.slice(-2)}/spine/${itemId}_1.jpg`);
+    }
+  } catch (e) {}
 
-    // 해외 IP 차단이 없는 예스24 검색 자동완성 API로 정확한 상품 번호(goodsNo) 조회
-    const autoUrl = `https://www.yes24.com/Product/Search/GetSearchAutoComplete?query=${query}`;
-    const autoRes = await fetch(autoUrl, { headers });
-    const autoText = await autoRes.text();
-
-    // 응답 JSON/텍스트에서 상품 번호 추출
-    const idMatches = [...autoText.matchAll(/"GoodsNo"\s*:\s*"?(\d+)"?/gi)];
-    const candidateIds = [...new Set(idMatches.map((m) => m[1]))].slice(0, 3);
-
-    for (const goodsId of candidateIds) {
-      // 오직 실제 책등 경로(/B/L)만 확인 (앞/뒷표지 혼입 방지)
-      const spineUrl = `https://image.yes24.com/goods/${goodsId}/B/L`;
-      const check = await fetch(spineUrl, { method: 'GET', headers });
+  // 후보 URL 중 실제 이미지가 존재하는 첫 번째 URL 반환
+  for (const url of candidates) {
+    try {
+      const check = await fetch(url, {
+        method: 'GET',
+        headers: { 'User-Agent': 'Mozilla/5.0' }
+      });
       const contentType = check.headers.get('content-type') || '';
-
       if (check.ok && contentType.startsWith('image/')) {
         const buf = await check.arrayBuffer();
-        // 빈 더미 이미지(1.5KB 미만) 제외
         if (buf.byteLength > 1500) {
-          return spineUrl;
+          return url;
         }
       }
-    }
-    return '';
-  } catch (e) {
-    return '';
+    } catch (e) {}
   }
+
+  return '';
 }
 
 module.exports = async (req, res) => {
@@ -46,12 +55,12 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
-  // 0. 예스24 이미지 핫링크 차단 우회 프록시 (?img=URL)
+  // 이미지 핫링크 차단 우회 프록시
   if (req.method === 'GET' && req.query.img) {
     try {
       const imgRes = await fetch(req.query.img, {
         headers: {
-          'Referer': 'https://www.yes24.com/',
+          'Referer': 'https://www.aladin.co.kr/',
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
         }
       });
@@ -88,7 +97,8 @@ module.exports = async (req, res) => {
         title: book.title || '',
         author: (book.authors || []).join(', '),
         publisher: book.publisher || '',
-        cover: book.thumbnail || ''
+        cover: book.thumbnail || '',
+        isbn: book.isbn || ''
       }));
 
       return res.status(200).json({ items });
@@ -97,13 +107,13 @@ module.exports = async (req, res) => {
     }
   }
 
-  // 2. 선택한 책을 노션 DB에 자동 등록 (예스24 책등 탐색 포함)
+  // 2. 선택한 책을 노션 DB에 자동 등록
   if (req.method === 'POST') {
     try {
-      const { title, author, publisher, pages, cover, status } = req.body;
+      const { title, author, publisher, pages, cover, isbn, status } = req.body;
       const today = new Date().toISOString().split('T')[0];
 
-      const autoSpineUrl = await fetchYes24Spine(title, author);
+      const autoSpineUrl = await fetchBookSpine(title, author, isbn);
 
       const properties = {
         '책 제목': { title: [{ text: { content: title } }] },
@@ -162,8 +172,7 @@ module.exports = async (req, res) => {
 
       const spineFiles = props['책등 이미지']?.files || [];
       let spineImg = spineFiles[0]?.file?.url || spineFiles[0]?.external?.url || '';
-      // 예스24 이미지인 경우 핫링크 차단을 피하기 위해 자체 프록시 경로로 변환
-      if (spineImg.includes('image.yes24.com')) {
+      if (spineImg.includes('image.yes24.com') || spineImg.includes('image.aladin.co.kr')) {
         spineImg = `/api/books?img=${encodeURIComponent(spineImg)}`;
       }
 
