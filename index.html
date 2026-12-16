@@ -8,7 +8,7 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: transparent;
+      background: #ffffff;
       color: #37352f;
       padding: 16px;
       user-select: none;
@@ -31,7 +31,7 @@
     }
     .shelf-wrapper {
       position: relative;
-      padding-top: 120px; /* 표지 팝업 공간 확보 */
+      padding-top: 140px;
     }
     .shelf {
       display: flex;
@@ -75,7 +75,6 @@
       align-items: center;
       border-radius: 2px 2px 0 0;
     }
-    /* 커서 올렸을 때 뜨는 작은 책 표지 팝업 */
     .cover-popup {
       display: none;
       position: absolute;
@@ -127,7 +126,7 @@
   </div>
 
   <div class="shelf-wrapper">
-    <div class="shelf" id="shelf">로딩 중...</div>
+    <div class="shelf" id="shelf">책 데이터를 불러오는 중...</div>
   </div>
 
   <div class="footer" id="summary"></div>
@@ -136,19 +135,23 @@
     let allBooks = [];
 
     async function init() {
-      const res = await fetch('/api/books');
-      const data = await res.json();
-      // '완료' 상태인 책만 표시
-      allBooks = (data.books || []).filter(b => b.status === '완');
+      const shelf = document.getElementById('shelf');
+      try {
+        const res = await fetch('/api/books');
+        const data = await res.json();
+        allBooks = (data.books || []).filter(b => b.status === '완료' || b.status === '완독');
 
-      const years = [...new Set(allBooks.map(b => b.year))].sort().reverse();
-      if (years.length === 0) years.push(new Date().getFullYear().toString());
+        const years = [...new Set(allBooks.map(b => b.year))].sort().reverse();
+        if (years.length === 0) years.push(new Date().getFullYear().toString());
 
-      const select = document.getElementById('yearSelect');
-      select.innerHTML = years.map(y => `<option value="${y}">${y}년 책장</option>`).join('');
-      select.addEventListener('change', () => renderShelf(select.value));
+        const select = document.getElementById('yearSelect');
+        select.innerHTML = years.map(y => `<option value="${y}">${y}년 책장</option>`).join('');
+        select.addEventListener('change', () => renderShelf(select.value));
 
-      renderShelf(years[0]);
+        renderShelf(years[0]);
+      } catch (err) {
+        shelf.innerHTML = `<div style="padding:20px;color:red;font-size:13px;">오류 발생: ${err.message}</div>`;
+      }
     }
 
     function renderShelf(year) {
