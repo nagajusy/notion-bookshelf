@@ -1,9 +1,10 @@
 const { Client } = require('@notionhq/client');
 
-// 예스24에서 도서명으로 상품 ID를 찾아 책등 이미지 URL 추출 및 유효성 검사
+// 예스24 검색 결과 영역에서 정확한 도서 상품 ID를 찾아 책등 이미지 추출
 async function fetchYes24Spine(title, author) {
   try {
-    const query = encodeURIComponent(`${title} ${author}`.trim());
+    const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
+    const query = encodeURIComponent(`${cleanTitle} ${author}`.trim());
     const searchUrl = `https://www.yes24.com/Product/Search?domain=BOOK&query=${query}`;
     const res = await fetch(searchUrl, {
       headers: {
@@ -12,12 +13,24 @@ async function fetchYes24Spine(title, author) {
     });
     const html = await res.text();
 
-    // 검색 결과 첫 번째 도서의 Goods ID 추출 (예: /Product/Goods/12345678)
-    const match = html.match(/\/Product\/Goods\/(\d+)/);
-    if (!match) return '';
+    // 상단 광고/추천 배너를 건너뛰고 실제 검색 결과 리스트(#yesSchList) 영역만 자르기
+    const listStart = html.indexOf('id="yesSchList"');
+    if (listStart === -1) return '';
+    const searchArea = html.slice(listStart, listStart + 40000);
 
-    const goodsId = match[1];
-    // 예스24 책등(Back/Spine) 이미지 표준 경로 확인
+    // 실제 검색 결과 아이템의 상품 링크(gd_name)에서 Goods ID와 제목 추출
+    const itemMatch = searchArea.match(/class="gd_name"[^>]*href="\/Product\/Goods\/(\d+)"[^>]*>([^<]+)</);
+    if (!itemMatch) return '';
+
+    const goodsId = itemMatch[1];
+    const foundTitle = itemMatch[2].replace(/\s+/g, '');
+    const targetTitle = cleanTitle.replace(/\s+/g, '');
+
+    // 검색된 책 제목이 요청한 책 제목과 연관성이 없으면 엉뚱한 책등 방지
+    if (!foundTitle.includes(targetTitle.slice(0, 4)) && !targetTitle.includes(foundTitle.slice(0, 4))) {
+      return '';
+    }
+
     const spineCandidates = [
       `https://image.yes24.com/goods/${goodsId}/B/L`,
       `https://image.yes24.com/momo/TopCate0001/MidCate001/${goodsId}_B.jpg`
@@ -45,7 +58,6 @@ module.exports = async (req, res) => {
   const databaseId = process.env.NOTION_DATABASE_ID;
   const kakaoKey = process.env.KAKAO_REST_API_KEY;
 
-  // 1. 카카오 책 검색 API 요청 (?q=검색어)
   if (req.method === 'GET' && req.query.q) {
     try {
       const q = encodeURIComponent(req.query.q);
@@ -72,13 +84,11 @@ module.exports = async (req, res) => {
     }
   }
 
-  // 2. 선택한 책을 노션 DB에 자동 등록 (예스24 책등 탐색 포함)
   if (req.method === 'POST') {
     try {
       const { title, author, publisher, pages, cover, status } = req.body;
       const today = new Date().toISOString().split('T')[0];
 
-      // 예스24 책등 이미지 자동 탐색 (실패 시 빈 문자열 반환 -> 그래픽 책등으로 대체됨)
       const autoSpineUrl = await fetchYes24Spine(title, author);
 
       const properties = {
@@ -119,7 +129,6 @@ module.exports = async (req, res) => {
     }
   }
 
-  // 3. 기본 책장 목록 불러오기 (GET)
   try {
     const response = await notion.databases.query({
       database_id: databaseId,
