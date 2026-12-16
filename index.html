@@ -469,12 +469,17 @@
     }
 
     // 모바일에서는 notion:// 딥링크로 노션 앱 본체에 직접 연결(로그인 요구 차단), PC에서는 https 새 탭 열기
+    // 노션 URL에서 32자리 페이지 ID만 추출해 모바일 노션 앱 전용 딥링크(notion://페이지ID) 생성
     function getTargetHref(url) {
       if (!url) return "#";
       var cleanUrl = url.replace("https://app.notion.com/", "https://www.notion.so/");
       var isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
       if (isTouchDevice) {
-        return cleanUrl.replace(/^https?:\/\//, "notion://");
+        var idMatch = cleanUrl.match(/([a-f0-9]{32})/i);
+        if (idMatch && idMatch[1]) {
+          return "notion://" + idMatch[1];
+        }
+        return cleanUrl;
       }
       return cleanUrl;
     }
@@ -571,7 +576,7 @@
       }
 
       var isTouchDevice = ("ontouchstart" in window) || (navigator.maxTouchPoints > 0);
-      var linkTarget = isTouchDevice ? "_top" : "_blank";
+      var linkTarget = "_blank";
 
       shelf.innerHTML = filtered.map(function(book) {
         var bgColor = getBookColor(book);
