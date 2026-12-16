@@ -27,7 +27,6 @@ module.exports = async (req, res) => {
       const items = (data.documents || []).map((book) => ({
         title: book.title || '',
         author: (book.authors || []).join(', '),
-        translator: (book.translators || []).join(', '),
         publisher: book.publisher || '',
         cover: book.thumbnail || ''
       }));
@@ -41,17 +40,19 @@ module.exports = async (req, res) => {
   // 2. 선택한 책을 노션 DB에 자동 등록 (POST)
   if (req.method === 'POST') {
     try {
-      const { title, author, translator, publisher, pages, cover, status } = req.body;
+      const { title, author, publisher, pages, cover, status } = req.body;
       const today = new Date().toISOString().split('T')[0];
 
       const properties = {
         '책 제목': { title: [{ text: { content: title } }] },
         '저자': { rich_text: [{ text: { content: author || '' } }] },
-        '출판사': { rich_text: [{ text: { content: publisher || '' } }] },
-        '옮긴이': { rich_text: [{ text: { content: translator || '' } }] },
         '총 페이지': { number: Number(pages) || 0 },
         '현황': { status: { name: status || '완료' } }
       };
+
+      if (publisher) {
+        properties['출판사'] = { select: { name: publisher } };
+      }
 
       if (status === '완료' || status === '완독') {
         properties['완독일'] = { date: { start: today } };
@@ -85,7 +86,7 @@ module.exports = async (req, res) => {
       const props = page.properties;
       const title = props['책 제목']?.title?.[0]?.plain_text || '제목 없음';
       const author = props['저자']?.rich_text?.[0]?.plain_text || '';
-      const publisher = props['출판사']?.rich_text?.[0]?.plain_text || '';
+      const publisher = props['출판사']?.select?.name || props['출판사']?.rich_text?.[0]?.plain_text || '';
       const finishDate = props['완독일']?.date?.start || '';
       const year = finishDate ? finishDate.substring(0, 4) : '미정';
       const pages = props['총 페이지']?.number || 0;
