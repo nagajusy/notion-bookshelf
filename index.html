@@ -433,7 +433,6 @@
               "</div>" +
             "</div>" +
             "<div class='select-actions'>" +
-              "<input type='number' class='page-input' id='page_" + idx + "' placeholder='페이지' />" +
               "<button class='primary' onclick=\"addBook(" + idx + ", '완료')\">완독</button>" +
               "<button onclick=\"addBook(" + idx + ", '읽는 중')\">읽는 중</button>" +
             "</div>" +
@@ -446,11 +445,9 @@
 
     async function addBook(idx, status) {
       var book = searchedItems[idx];
-      var pageInput = document.getElementById("page_" + idx);
-      var pages = pageInput ? Number(pageInput.value) || 0 : 0;
 
       var box = document.getElementById("searchResults");
-      box.innerHTML = "<div style='font-size:13px;font-weight:600;text-align:center;padding:30px;'>예스24 책등 탐색 및 노션 DB 등록 중...</div>";
+      box.innerHTML = "<div style='font-size:13px;font-weight:600;text-align:center;padding:30px;'>책 정보(표지·책등·페이지 수)를 불러와 등록하는 중...</div>";
 
       try {
         var res = await fetch("/api/books", {
@@ -462,7 +459,6 @@
             publisher: book.publisher,
             cover: book.cover,
             url: book.url,
-            pages: pages,
             status: status
           })
         });
