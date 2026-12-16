@@ -7,7 +7,7 @@
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", -apple-system, BlinkMacSystemFont, sans-serif;
       background: #ffffff;
       color: #37352f;
       padding: 16px;
@@ -67,8 +67,6 @@
     .book-item:hover { transform: translateY(-6px); z-index: 20; }
     .spine-img {
       height: 195px;
-      width: auto;
-      max-width: 55px;
       object-fit: cover;
       display: block;
       border-radius: 2px 2px 0 0;
@@ -76,22 +74,28 @@
     }
     .spine-fallback {
       height: 195px;
-      width: 34px;
-      color: #222222;
-      writing-mode: vertical-rl;
-      text-orientation: upright;
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 1px;
-      padding: 12px 4px;
+      color: #1f1f1f;
+      padding: 12px 2px;
       display: flex;
-      align-items: center;
-      justify-content: flex-start;
+      align-items: flex-start;
+      justify-content: center;
       overflow: hidden;
       border-radius: 2px 2px 0 0;
       border: 1px solid rgba(0, 0, 0, 0.08);
       border-bottom: none;
       box-shadow: 2px 0 5px rgba(0, 0, 0, 0.1);
+    }
+    .spine-text {
+      writing-mode: vertical-rl;
+      text-orientation: upright;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      line-height: 1.1;
+      transform: scaleX(0.84);
+      transform-origin: center top;
+      max-height: 170px;
+      overflow: hidden;
+      word-break: break-all;
     }
     .cover-popup {
       display: none;
@@ -276,6 +280,21 @@
       return "hsl(" + hue + ", 15%, 86%)";
     }
 
+    function getSpineWidth(pages) {
+      var p = Number(pages) || 250;
+      var width = Math.round(18 + (p * 0.055));
+      if (width < 26) width = 26;
+      if (width > 64) width = 64;
+      return width;
+    }
+
+    function getSpineFontSize(title) {
+      var len = title.length;
+      if (len <= 10) return "11px";
+      if (len <= 14) return "9.5px";
+      return "8.5px";
+    }
+
     async function init() {
       var shelf = document.getElementById("shelf");
       try {
@@ -319,18 +338,34 @@
 
       shelf.innerHTML = filtered.map(function(book) {
         var bgColor = getBookColor(book.title);
+        var spineWidth = getSpineWidth(book.pages);
+        var fontSize = getSpineFontSize(book.title);
         var metaText = [book.author, book.publisher].filter(Boolean).join(" · ");
 
+        var fallbackCover = "<div class='cover-fallback' style='background-color:" + bgColor + ";'>" +
+          "<div class='cover-fallback-title'>" + book.title + "</div>" +
+          "<div class='cover-fallback-meta'>" + (book.author || "") + "<br>" + (book.publisher || "") + "</div>" +
+        "</div>";
+
         var coverHtml = book.coverImg
-          ? "<img src='" + book.coverImg + "' alt='" + book.title + "' />"
-          : "<div class='cover-fallback' style='background-color:" + bgColor + ";'>" +
+          ? "<img src='" + book.coverImg + "' alt='" + book.title + "' onerror=\"this.style.display='none';this.nextElementSibling.style.display='flex';\" />" +
+            "<div class='cover-fallback' style='display:none;background-color:" + bgColor + ";'>" +
               "<div class='cover-fallback-title'>" + book.title + "</div>" +
               "<div class='cover-fallback-meta'>" + (book.author || "") + "<br>" + (book.publisher || "") + "</div>" +
-            "</div>";
+            "</div>"
+          : fallbackCover;
+
+        // 이미지 로딩 실패/차단 시 자동으로 그래픽 책등으로 전환되는 이중 구조
+        var fallbackSpine = "<div class='spine-fallback' style='background-color:" + bgColor + "; width:" + spineWidth + "px;'>" +
+          "<span class='spine-text' style='font-size:" + fontSize + ";'>" + book.title + "</span>" +
+        "</div>";
 
         var spineHtml = book.spineImg
-          ? "<img class='spine-img' src='" + book.spineImg + "' alt='" + book.title + "' />"
-          : "<div class='spine-fallback' style='background-color:" + bgColor + ";'>" + book.title.slice(0, 11) + "</div>";
+          ? "<img class='spine-img' style='width:" + spineWidth + "px;' src='" + book.spineImg + "' alt='" + book.title + "' onerror=\"this.style.display='none';this.nextElementSibling.style.display='flex';\" />" +
+            "<div class='spine-fallback' style='display:none;background-color:" + bgColor + "; width:" + spineWidth + "px;'>" +
+              "<span class='spine-text' style='font-size:" + fontSize + ";'>" + book.title + "</span>" +
+            "</div>"
+          : fallbackSpine;
 
         return "<div class='book-item' onclick=\"window.open('" + book.url + "', '_blank')\">" +
           "<div class='cover-popup'>" +
@@ -384,7 +419,7 @@
               (item.cover ? "<img src='" + item.cover + "' />" : "") +
               "<div class='result-text'>" +
                 "<div class='result-title'>" + item.title + "</div>" +
-                "<div class='result-sub'>" + item.author + (item.translator ? " / 옮김: " + item.translator : "") + " · " + item.publisher + "</div>" +
+                "<div class='result-sub'>" + item.author + " · " + item.publisher + "</div>" +
               "</div>" +
             "</div>" +
             "<div class='select-actions'>" +
@@ -405,7 +440,7 @@
       var pages = pageInput ? Number(pageInput.value) || 0 : 0;
 
       var box = document.getElementById("searchResults");
-      box.innerHTML = "<div style='font-size:13px;font-weight:600;text-align:center;padding:30px;'>노션 DB에 책을 등록하는 중...</div>";
+      box.innerHTML = "<div style='font-size:13px;font-weight:600;text-align:center;padding:30px;'>예스24 책등 탐색 및 노션 DB 등록 중...</div>";
 
       try {
         var res = await fetch("/api/books", {
@@ -414,7 +449,6 @@
           body: JSON.stringify({
             title: book.title,
             author: book.author,
-            translator: book.translator,
             publisher: book.publisher,
             cover: book.cover,
             pages: pages,
