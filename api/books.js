@@ -4,47 +4,33 @@ const { Client } = require('@notionhq/client');
 async function fetchYes24Spine(title, author) {
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8',
-    'Accept-Language': 'ko-KR,ko;q=0.9',
     'Referer': 'https://www.yes24.com/'
   };
 
   try {
     const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
-    const query = encodeURIComponent(`${cleanTitle} ${author}`.trim());
+    const query = encodeURIComponent(cleanTitle);
 
-    // 예스24 검색 페이지 호출
-    const searchUrl = `https://www.yes24.com/Product/Search?domain=BOOK&query=${query}`;
-    const searchRes = await fetch(searchUrl, { headers });
-    const searchHtml = await searchRes.text();
+    // 해외 IP 차단이 없는 예스24 검색 자동완성 API로 정확한 상품 번호(goodsNo) 조회
+    const autoUrl = `https://www.yes24.com/Product/Search/GetSearchAutoComplete?query=${query}`;
+    const autoRes = await fetch(autoUrl, { headers });
+    const autoText = await autoRes.text();
 
-    // 실제 도서 검색 결과 상품 번호 추출 (data-goods-no 속성 우선 탐색)
-    const goodsNoMatches = [...searchHtml.matchAll(/data-goods-no="(\d+)"/g)];
-    const hrefMatches = [...searchHtml.matchAll(/\/Product\/Goods\/(\d+)/g)];
-    const rawIds = goodsNoMatches.length > 0
-      ? goodsNoMatches.map((m) => m[1])
-      : hrefMatches.map((m) => m[1]);
-
-    const candidateIds = [...new Set(rawIds)].slice(0, 4);
-    if (candidateIds.length === 0) return '';
+    // 응답 JSON/텍스트에서 상품 번호 추출
+    const idMatches = [...autoText.matchAll(/"GoodsNo"\s*:\s*"?(\d+)"?/gi)];
+    const candidateIds = [...new Set(idMatches.map((m) => m[1]))].slice(0, 3);
 
     for (const goodsId of candidateIds) {
-      // 예스24 3D 미리보기 및 책등 이미지 표준 URL 후보군
-      const spineCandidates = [
-        `https://image.yes24.com/goods/${goodsId}/B/L`,
-        `https://image.yes24.com/goods/${goodsId}/B/XL`,
-        `https://image.yes24.com/goods/${goodsId}/S/L`
-      ];
+      // 오직 실제 책등 경로(/B/L)만 확인 (앞/뒷표지 혼입 방지)
+      const spineUrl = `https://image.yes24.com/goods/${goodsId}/B/L`;
+      const check = await fetch(spineUrl, { method: 'GET', headers });
+      const contentType = check.headers.get('content-type') || '';
 
-      for (const testUrl of spineCandidates) {
-        const check = await fetch(testUrl, { method: 'GET', headers });
-        const contentType = check.headers.get('content-type') || '';
-        // 예스24는 없는 이미지 요청 시 200 OK와 함께 아주 작은 1x1 빈 gif/png(1KB 미만)를 줄 때가 있으므로 용량도 체크
-        if (check.ok && contentType.startsWith('image/')) {
-          const buf = await check.arrayBuffer();
-          if (buf.byteLength > 1500) {
-            return testUrl;
-          }
+      if (check.ok && contentType.startsWith('image/')) {
+        const buf = await check.arrayBuffer();
+        // 빈 더미 이미지(1.5KB 미만) 제외
+        if (buf.byteLength > 1500) {
+          return spineUrl;
         }
       }
     }
