@@ -1,9 +1,7 @@
 const { Client } = require('@notionhq/client');
 
-// 이미지 바이너리(JPEG/PNG)에서 가로·세로 픽셀 크기를 읽어 실제 책등(세로로 긴 비율)인지 판별
 function isSpineAspectRatio(buffer) {
   if (!buffer || buffer.length < 24) return false;
-
   let width = 0;
   let height = 0;
 
@@ -29,11 +27,9 @@ function isSpineAspectRatio(buffer) {
   }
 
   if (width === 0 || height === 0) return false;
-  // 실제 책등은 세로가 가로보다 최소 2배 이상 길어야 함 (앞/뒷표지 혼입 차단)
   return height >= width * 2.0;
 }
 
-// 다음(Daum)에서 예스24 상품 번호를 추출한 뒤 실제 책등 전용 URL(/SIDE/XL) 검증
 async function fetchYes24SpineViaDaum(title, author, daumUrl) {
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -43,7 +39,6 @@ async function fetchYes24SpineViaDaum(title, author, daumUrl) {
   try {
     let goodsId = '';
 
-    // 1. 카카오 API가 준 다음 책 상세페이지 URL에서 예스24 상품 링크(Goods/숫자) 추출
     if (daumUrl) {
       const daumRes = await fetch(daumUrl, { headers });
       const daumHtml = await daumRes.text();
@@ -54,7 +49,6 @@ async function fetchYes24SpineViaDaum(title, author, daumUrl) {
       }
     }
 
-    // 2. 다음 상세페이지에서 못 찾았을 경우 다음 웹검색에서 예스24 상품 번호 추출
     if (!goodsId) {
       const cleanTitle = title.replace(/\([^)]*\)/g, '').trim();
       const q = encodeURIComponent(`site:yes24.com/Product/Goods ${cleanTitle} ${author}`);
@@ -68,7 +62,6 @@ async function fetchYes24SpineViaDaum(title, author, daumUrl) {
 
     if (!goodsId) return '';
 
-    // 3. 예스24 소스에서 확인된 실제 책등 경로(/SIDE/XL, /SIDE/L) 검증
     const spineCandidates = [
       `https://image.yes24.com/goods/${goodsId}/SIDE/XL`,
       `https://image.yes24.com/goods/${goodsId}/SIDE/L`
@@ -83,7 +76,6 @@ async function fetchYes24SpineViaDaum(title, author, daumUrl) {
       const contentType = imgCheck.headers.get('content-type') || '';
       if (imgCheck.ok && contentType.startsWith('image/')) {
         const buffer = Buffer.from(await imgCheck.arrayBuffer());
-        // 빈 더미 이미지(1KB 미만) 제외 및 세로/가로 비율 검증
         if (buffer.length > 1000 && isSpineAspectRatio(buffer)) {
           return spineUrl;
         }
@@ -102,9 +94,9 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
-  // 예스24 이미지 핫링크 차단 우회 프록시
-  if (req.method === 'GET' && req.query.img) {
-    try {
+  try {
+    // 0. 예스24 이미지 핫링크 차단 우회 프록시
+    if (req.method === 'GET' && req.query.img) {
       const imgRes = await fetch(req.query.img, {
         headers: {
           'Referer': 'https://www.yes24.com/',
@@ -117,18 +109,14 @@ module.exports = async (req, res) => {
       res.setHeader('Content-Type', contentType);
       res.setHeader('Cache-Control', 'public, max-age=86400');
       return res.status(200).send(buffer);
-    } catch (e) {
-      return res.status(500).end();
     }
-  }
 
-  const notion = new Client({ auth: process.env.NOTION_API_KEY });
-  const databaseId = process.env.NOTION_DATABASE_ID;
-  const kakaoKey = process.env.KAKAO_REST_API_KEY;
+    const notion = new Client({ auth: process.env.NOTION_API_KEY });
+    const databaseId = process.env.NOTION_DATABASE_ID;
+    const kakaoKey = process.env.KAKAO_REST_API_KEY;
 
-  // 1. 카카오 책 검색 API 요청 (?q=검색어)
-  if (req.method === 'GET' && req.query.q) {
-    try {
+    // 1. 카카오 책 검색 API 요청 (?q=검색어)
+    if (req.method === 'GET' && req.query.q) {
       const q = encodeURIComponent(req.query.q);
       const url = `https://dapi.kakao.com/v3/search/book?query=${q}&size=10`;
       const response = await fetch(url, {
@@ -149,59 +137,11 @@ module.exports = async (req, res) => {
       }));
 
       return res.status(200).json({ items });
-    } catch (error) {
-      return res.status(500).json({ error: error.message });
     }
-  }
 
-  // 2. 선택한 책을 노션 DB에 자동 등록
-  if (req.method === 'POST') {
-    try {
+    // 2. 선택한 책을 노션 DB에 자동 등록
+    if (req.method === 'POST') {
       const { title, author, publisher, pages, cover, url, status } = req.body;
       const today = new Date().toISOString().split('T')[0];
 
-      const autoSpineUrl = await fetchYes24SpineViaDaum(title, author, url);
-
-      const properties = {
-        '책 제목': { title: [{ text: { content: title } }] },
-        '저자': { rich_text: [{ text: { content: author || '' } }] },
-        '총 페이지': { number: Number(pages) || 0 },
-        '현황': { status: { name: status || '완료' } }
-      };
-
-      if (publisher) {
-        properties['출판사'] = { select: { name: publisher } };
-      }
-
-      if (status === '완료' || status === '완독') {
-        properties['완독일'] = { date: { start: today } };
-      }
-
-      if (cover) {
-        properties['책 표지'] = {
-          files: [{ name: 'cover.jpg', type: 'external', external: { url: cover } }]
-        };
-      }
-
-      if (autoSpineUrl) {
-        properties['책등 이미지'] = {
-          files: [{ name: 'spine.jpg', type: 'external', external: { url: autoSpineUrl } }]
-        };
-      }
-
-      const created = await notion.pages.create({
-        parent: { database_id: databaseId },
-        properties
-      });
-
-      return res.status(200).json({ success: true, id: created.id, spineFound: !!autoSpineUrl });
-    } catch (error) {
-      return res.status(500).json({ error: error.message });
-    }
-  }
-
-  // 3. 기본 책장 목록 불러오기 (GET)
-  try {
-    const response = await notion.databases.query({
-      database_id: databaseId,
-      sorts: [{ property: '완독일', direction
+      const autoSpineUrl
